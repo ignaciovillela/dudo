@@ -198,6 +198,9 @@ const S = {
   players:        {},   // id → {id, name, dice_count, connected, ready}
   playerOrder:    [],
   myDice:         [],
+  myDiceHidden:   false, // obligado: no ves tus propios dados
+  obligado:       null,  // {player_id, mode, see_own} en la ronda de obligado
+  obligadoDice:   {},    // póker indio: dados ajenos visibles (pid → valores)
   currentPid:     null,
   currentBid:     null,
   activePaso:     null,  // {player_id, player_name} si la acción activa es un paso
@@ -368,7 +371,11 @@ const DEFAULT_RULES = {
   allow_throwable_emojis: true,
   bot_chat_enabled: true,
   allow_ghost_gavilan: false,
+  obligado_modes: ['ciego', 'indio'],
 };
+
+// Modalidades de obligado: id del servidor → nombre visible
+const OBLIGADO_MODE_NAMES = { ciego: 'Nadie ve', indio: 'Póker indio' };
 
 // Fuente de verdad: /static/face_names.json (compartido con el servidor)
 // Índice 0 = cara 1 (As), índice 5 = cara 6 (Cena)
@@ -1689,6 +1696,8 @@ function handleMsg(msg) {
     audio_clip:         onAudioClip,
     audio_clips_updated:onAudioClipsUpdated,
     ghost_failed:       onGhostFailed,
+    obligado_choose:    onObligadoChoose,
+    obligado_set:       onObligadoSet,
   };
   const fn = H[msg.type];
   if (fn) fn(msg);
@@ -2143,12 +2152,16 @@ function onGameStarted(msg) {
   log(`  • Gavilán: ${rules.allow_gavilan ? 'activado' : 'desactivado'}`, 'system');
   log(`  • Calzo recupera en turno: ${rules.calzo_recovers_on_turn ? 'sí' : 'no'}`, 'system');
   log(`  • Tiempo por turno: ${rules.turn_timeout_seconds > 0 ? `${rules.turn_timeout_seconds}s` : 'sin límite'}`, 'system');
+  log(`  • Obligado: ${rules.obligado_modes.length ? rules.obligado_modes.map(m => OBLIGADO_MODE_NAMES[m]).join(', ') : 'no'}`, 'system');
   log('─── Juego iniciado ───', 'round');
   playSfx('roll');
 }
 
 function onYourDice(msg) {
   S.myDice    = msg.dice;
+  S.myDiceHidden = !!msg.dice_hidden;
+  S.obligado     = msg.obligado || null;
+  S.obligadoDice = msg.visible_dice || {};
   S.roundNum  = msg.round_number;
   S.totalDice = msg.total_dice;
   S.initialTotalDice = msg.initial_total_dice ?? 0;
@@ -2160,7 +2173,7 @@ function onYourDice(msg) {
   Object.assign(S.players, msg.players);
 
   // Toggle eliminated panel based on dice count after ghost revival
-  applyEliminatedMode(S.myDice.length === 0);
+  applyEliminatedMode(myDiceCount() === 0);
 
   renderMyDice(true);
   renderOtherPlayers();
@@ -2179,7 +2192,9 @@ function onTurn(msg) {
   S.direction        = msg.direction ?? 1;
   S.roundFirstPlayer = msg.round_first_player ?? '';
   S.hasFirstAction   = msg.has_first_action ?? false;
+  S.obligado         = msg.obligado || null;
   S.phase            = 'playing';
+  closeObligadoModal();
 
   const timeoutSeconds = Number(msg.turn_timeout_seconds || 0);
   if (timeoutSeconds > 0) {
@@ -2456,11 +2471,13 @@ function onNewRound(msg) {
   S.roundFirstPlayer   = '';
   S.hasFirstAction     = false;
   S.lastLossPlayerId   = null;
+  S.obligado           = msg.obligado || null;
+  S.obligadoDice       = {};
   S.phase              = 'playing';
   hideReveal();
   updateDirectionIndicator();
   updateBidDisplay();
-  log(`─── Ronda ${S.roundNum} ───`, 'round');
+  log(`─── Ronda ${S.roundNum}${S.obligado ? ' (obligada)' : ''} ───`, 'round');
   playSfx('roll');
   renderOtherPlayers();
   renderMyActionBadge();
@@ -4477,7 +4494,7 @@ function renderOtherPlayers() {
       actionBadge.textContent = actionType === 'dudo' ? '🎲 ¡DUDO!' : '🔒 ¡CALZO!';
     }
 
-    const revealedDice = S.phase === 'reveal' ? S.revealDice[pid] : null;
+    const revealedDice = S.phase === 'reveal' ? S.revealDice[pid] : (S.obligadoDice[pid] || null);
     const diceRow = revealedDice
       ? buildDiceRows(revealedDice, { size: 'sm', matchFace: S.revealBidFace, revealed: true })
       : buildDiceRows(p.dice_count,  { size: 'sm' });
@@ -4566,18 +4583,72 @@ function renderOtherPlayers() {
   positionPlayers();
 }
 
+function myDiceCount() {
+  return S.myDiceHidden ? (S.players[S.playerId]?.dice_count ?? 0) : S.myDice.length;
+}
+
+// ══════════════════════════════════  OBLIGADO  ════════════════════════════════
+function obligadoFaceLocked() {
+  return !!(S.obligado && S.currentBid && myDiceCount() !== 1);
+}
+
+function onObligadoChoose(msg) {
+  stopTurnCountdown();
+  S.obligado = { player_id: msg.player_id, mode: null, see_own: false };
+  const isMe = msg.player_id === S.playerId && !S.isSpectator;
+  const name = S.players[msg.player_id]?.name || msg.player_name;
+  document.getElementById('turn-banner').textContent = isMe
+    ? '¡Obligas! Elige la modalidad'
+    : `${name} obliga y está eligiendo la modalidad`;
+  hideControls();
+  if (!isMe) return;
+  const modes = msg.modes || [];
+  for (const mode of Object.keys(OBLIGADO_MODE_NAMES)) {
+    const btn = document.getElementById(`obligado-btn-${mode}`);
+    if (btn) btn.style.display = modes.includes(mode) ? '' : 'none';
+  }
+  const seeOwn = document.getElementById('obligado-see-own-row');
+  if (seeOwn) seeOwn.style.display = modes.includes('ciego') ? '' : 'none';
+  const modal = document.getElementById('obligado-modal');
+  if (modal) modal.style.display = 'flex';
+  if (Number(msg.turn_timeout_seconds) > 0) startTurnCountdown(Number(msg.turn_timeout_seconds));
+  playSfx('yourTurn');
+}
+
+function sendObligadoMode(mode) {
+  playSfx('click');
+  const seeOwn = mode === 'ciego' && !!document.getElementById('obligado-see-own')?.checked;
+  send({ type: 'obligado_mode', mode, see_own: seeOwn });
+}
+
+function closeObligadoModal() {
+  const modal = document.getElementById('obligado-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+function onObligadoSet(msg) {
+  closeObligadoModal();
+  const name = S.players[msg.player_id]?.name || msg.player_name;
+  const extra = msg.mode === 'ciego' && msg.see_own ? ' (ve su dado)' : '';
+  log(`${name} obliga: ${OBLIGADO_MODE_NAMES[msg.mode] || msg.mode}${extra}`, 'system');
+  showToast(`Obligado: ${OBLIGADO_MODE_NAMES[msg.mode] || msg.mode}`);
+}
+
 function renderMyDice(animate = false) {
   const row = document.getElementById('my-dice-row');
   row.innerHTML = '';
   const inReveal  = S.phase === 'reveal';
   const matchFace = inReveal ? S.revealBidFace : null;
-  const wrap = buildDiceRows(S.myDice, { size: null, matchFace, revealed: inReveal });
+  const revealed  = inReveal ? S.revealDice[S.playerId] : null;
+  // En el obligado los dados propios pueden ir boca abajo
+  const shown = revealed || (S.myDiceHidden ? myDiceCount() : S.myDice);
+  const wrap = buildDiceRows(shown, { size: null, matchFace, revealed: inReveal });
   row.appendChild(wrap);
   if (animate && !inReveal) animateRoll(row);
 
   // Mostrar dados perdidos fuera del my-area, entre éste y el centro
   const totalDice = 5;
-  const lostCount = totalDice - S.myDice.length;
+  const lostCount = totalDice - myDiceCount();
   const lostDiceEl = document.getElementById('my-lost-dice');
   lostDiceEl.innerHTML = '';
   if (lostCount > 0) {
@@ -4746,7 +4817,9 @@ function updateControls() {
 
   // Qty grid y face picker
   document.querySelectorAll('.qty-cell').forEach(b => b.disabled = !isMyTurn);
-  document.querySelectorAll('.face-btn').forEach(b => b.disabled = !isMyTurn);
+  document.querySelectorAll('.face-btn').forEach(b => {
+    b.disabled = !isMyTurn || (obligadoFaceLocked() && +b.dataset.face !== S.currentBid.face);
+  });
 
   // Ghost buttons
   updateEliminatedGhostUI();
@@ -5015,9 +5088,10 @@ function refreshBidInputUI() {
   picker.querySelectorAll('.face-btn').forEach(btn => {
     const f = +btn.dataset.face;
     btn.classList.toggle('selected', f === S.bidFace);
-    const min = minQtyForFace(f);
     // Nunca deshabilitar completamente; solo marcar si la cantidad actual la haría inválida
     btn.classList.toggle('face-invalid', false); // siempre seleccionable, se ajusta al hacer click
+    // Obligado: la pinta queda fija salvo para quien tiene un dado
+    if (obligadoFaceLocked() && f !== S.currentBid.face) btn.disabled = true;
   });
 
   // Bid button: visual invalid state
@@ -5070,7 +5144,7 @@ function sendPaso() {
   playSfx('click');
   const isMyTurn = S.currentPid === S.playerId && S.phase === 'playing';
   const canPaso = isMyTurn && !S.hasPassed;
-  if (canPaso && !diceValidasParaPaso(S.myDice)) {
+  if (canPaso && !S.myDiceHidden && !diceValidasParaPaso(S.myDice)) {
     const diceCount = S.myDice ? S.myDice.length : 0;
     if (diceCount < 5) {
       if (localStorage.getItem('pasoDiceCountConfirmSkip') === 'true') {
@@ -5421,6 +5495,9 @@ function normalizeRules(rules) {
     allow_throwable_emojis: !!(src.allow_throwable_emojis ?? DEFAULT_RULES.allow_throwable_emojis),
     bot_chat_enabled: !!(src.bot_chat_enabled ?? DEFAULT_RULES.bot_chat_enabled),
     allow_ghost_gavilan: !!(src.allow_ghost_gavilan ?? DEFAULT_RULES.allow_ghost_gavilan),
+    obligado_modes: Array.isArray(src.obligado_modes)
+      ? Object.keys(OBLIGADO_MODE_NAMES).filter(m => src.obligado_modes.includes(m))
+      : [...DEFAULT_RULES.obligado_modes],
   };
 }
 
@@ -5465,6 +5542,14 @@ function rulesSummaryItems() {
         ? 'Los jugadores eliminados pueden intentar dudo/calzo fantasma para revivir con cooldown progresivo.'
         : 'Los eliminados no pueden hacer gavilán.',
     },
+    {
+      label: `Obligado: ${rules.obligado_modes.length
+        ? rules.obligado_modes.map(m => OBLIGADO_MODE_NAMES[m]).join(', ')
+        : 'No'}`,
+      detail: rules.obligado_modes.length
+        ? 'La primera vez que un jugador queda con un dado, obliga y elige la modalidad de la ronda. La pinta no se cambia, salvo un jugador con un dado.'
+        : 'No hay ronda de obligado.',
+    },
   ];
 }
 
@@ -5484,6 +5569,10 @@ function renderLobbyRules() {
   const emojiEl = document.getElementById('rule-allow-throwable-emojis');
   const botChatEl = document.getElementById('rule-bot-chat-enabled');
   const ghostGavilanEl = document.getElementById('rule-allow-ghost-gavilan');
+  for (const mode of Object.keys(OBLIGADO_MODE_NAMES)) {
+    const el = document.getElementById(`rule-obligado-${mode}`);
+    if (el) { el.checked = rules.obligado_modes.includes(mode); el.disabled = !hostCanEdit; }
+  }
   const timeoutInputs = document.querySelectorAll('#rule-turn-timeout input[name="turn-timeout"]');
   if (modeEl)    { modeEl.checked = rules.elimination_mode === 'winner'; modeEl.disabled = !hostCanEdit; }
   if (gavilanEl) { gavilanEl.checked = rules.allow_gavilan;             gavilanEl.disabled = !hostCanEdit; }
@@ -5531,6 +5620,8 @@ function onHostRulesChanged() {
     allow_throwable_emojis: !!document.getElementById('rule-allow-throwable-emojis')?.checked,
     bot_chat_enabled: !!document.getElementById('rule-bot-chat-enabled')?.checked,
     allow_ghost_gavilan: !!document.getElementById('rule-allow-ghost-gavilan')?.checked,
+    obligado_modes: Object.keys(OBLIGADO_MODE_NAMES)
+      .filter(m => document.getElementById(`rule-obligado-${m}`)?.checked),
   };
   S.rules = normalizeRules(next);
   saveRulesToStorage(S.rules);

@@ -13,6 +13,8 @@ Punto de entrada público: decide(game, bot_id) -> dict
 """
 from __future__ import annotations
 
+import copy
+import dataclasses
 import math
 import random
 from abc import ABC, abstractmethod
@@ -2414,7 +2416,24 @@ def decide(game: "Game", bot_id: str) -> dict:
         return {"action": "bid", "quantity": 1, "face": 2}
 
     strategy = _REGISTRY.get(player.bot_difficulty, _REGISTRY["medium"])
-    return strategy.decide(game, bot_id)
+    return strategy.decide(_view_for(game, bot_id), bot_id)
+
+
+def _view_for(game: "Game", bot_id: str) -> "Game":
+    """
+    En el obligado el bot no debe usar dados que no puede ver: le pasamos una
+    copia superficial del juego con sus propios dados vacíos, así las
+    estrategias los tratan como desconocidos. Los dados ajenos (póker indio)
+    no se aprovechan.
+    """
+    from game import obligado
+
+    player = game.players[bot_id]
+    if player.dice_count <= 0 or obligado.sees_own_dice(game, bot_id):
+        return game
+    view = copy.copy(game)
+    view.players = {**game.players, bot_id: dataclasses.replace(player, dice=[])}
+    return view
 
 
 def decide_direction(game: "Game", bot_id: str) -> str | None:

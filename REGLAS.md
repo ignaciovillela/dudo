@@ -34,6 +34,7 @@ Ser el último jugador con dados. Cada jugador comienza con **5 dados**.
 - **Modo perdedor (`loser`)**: la partida termina cuando aparece el primer eliminado; ese jugador queda como perdedor.
 - **Permitir Gavilán**: habilita o deshabilita **dudar o calzar** fuera de turno.
 - **Calzo recupera en mi turno**: si está activo, un calzo correcto recupera dado incluso si quien calza era el jugador en turno.
+- **Obligado**: qué modalidades puede elegir quien obliga (ver [Obligado](#obligado)).
 
 Las reglas se fijan en lobby y aplican a toda la partida.
 
@@ -206,6 +207,20 @@ Se declara que la cantidad es exacta.
 
 - El apostador nunca pierde dados en un calzo.
 - Si la regla de sala no lo permite, el jugador en turno no recupera dados.
+
+---
+
+## Obligado
+
+La primera vez que un jugador queda con un dado, **obliga**: la ronda siguiente es una ronda de obligado. Solo ocurre una vez por jugador en la partida.
+
+- El que obliga inicia la ronda y, antes de apostar, elige la modalidad entre las habilitadas en la sala:
+  - **Nadie ve**: nadie ve sus dados. El que obliga puede elegir ver el suyo.
+  - **Póker indio**: cada jugador ve los dados de los demás, pero no los suyos.
+- **La pinta no se puede cambiar**, salvo un jugador con un solo dado. La primera apuesta de la ronda la fija.
+- Los jugadores eliminados no ven dados durante el obligado.
+- Las modalidades se habilitan o deshabilitan en el lobby. Si no hay ninguna habilitada, no hay obligado.
+- Si el que obliga se desconecta o se le acaba el tiempo de turno, se juega la primera modalidad habilitada.
 
 ---
 

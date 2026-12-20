@@ -1,0 +1,184 @@
+import pytest
+
+import game.bot as bot_engine
+from game import obligado
+from game.models import RuleConfig
+from tests.helpers import bid, make_game
+from tests.test_manager import FakeWebSocket, manager, run, seat  # noqa: F401
+
+
+# ---------------------------------------------------------------- reglas
+
+def test_trigger_only_first_time_with_one_die():
+    game = make_game({"a": [3], "b": [2, 4]})
+    assert obligado.should_trigger(game, "a")
+    assert not obligado.should_trigger(game, "b")
+    obligado.start(game, "a")
+    game.obligado = None
+    assert not obligado.should_trigger(game, "a"), "solo la primera vez que queda con un dado"
+
+
+def test_no_trigger_when_all_modes_disabled():
+    game = make_game({"a": [3], "b": [2, 4]})
+    game.rules = RuleConfig.from_payload({"obligado_modes": []})
+    assert not obligado.should_trigger(game, "a")
+
+
+def test_rules_payload_keeps_only_known_modes():
+    rules = RuleConfig.from_payload({"obligado_modes": ["indio", "otro", "ciego"]})
+    assert rules.obligado_modes == ["ciego", "indio"]
+    assert RuleConfig().obligado_modes == ["ciego", "indio"]
+    assert RuleConfig.from_payload({}).obligado_modes == ["ciego", "indio"]
+
+
+def test_face_cannot_change_except_one_die_player():
+    game = make_game({"a": [3], "b": [2, 4], "c": [5, 6, 1]})
+    obligado.start(game, "a")
+    assert game.is_valid_bid(bid(2, 4, "b")), "la primera apuesta fija la pinta"
+    game.current_bid = bid(2, 4, "b")
+    assert not game.is_valid_bid(bid(2, 5, "c")), "con más de un dado no se cambia la pinta"
+    assert not game.is_valid_bid(bid(3, 5, "b"))
+    assert game.is_valid_bid(bid(3, 4, "c")), "subir la cantidad en la misma pinta sí"
+    assert game.is_valid_bid(bid(2, 5, "a")), "el jugador con un dado puede cambiarla"
+    assert not game.is_valid_bid(bid(2, 3, "a")), "pero respetando la escala normal"
+
+
+def test_face_change_free_outside_obligado():
+    game = make_game({"a": [3], "b": [2, 4]})
+    game.current_bid = bid(2, 4, "a")
+    assert game.is_valid_bid(bid(2, 5, "b"))
+
+
+def test_visibility_ciego():
+    game = make_game({"a": [3], "b": [2, 4], "z": []})
+    obligado.start(game, "a")
+    assert not obligado.sees_own_dice(game, "a"), "sin modalidad elegida nadie ve"
+    obligado.choose(game, "a", "ciego", see_own=False)
+    assert not obligado.sees_own_dice(game, "a")
+    assert not obligado.sees_own_dice(game, "b")
+    assert obligado.visible_dice(game, "b") == {}
+
+    game.obligado.see_own = True
+    assert obligado.sees_own_dice(game, "a")
+    assert not obligado.sees_own_dice(game, "b")
+
+
+def test_visibility_indio():
+    game = make_game({"a": [3], "b": [2, 4], "c": [6, 6, 1], "z": []})
+    obligado.start(game, "a")
+    obligado.choose(game, "a", "indio", see_own=True)
+    assert not game.obligado.see_own, "ver el propio solo aplica al modo ciego"
+    for pid in ("a", "b", "c"):
+        assert not obligado.sees_own_dice(game, pid)
+    assert obligado.visible_dice(game, "b") == {"a": [3], "c": [6, 6, 1]}
+    assert obligado.visible_dice(game, "z") == {}, "los eliminados (fantasmas) no ven dados"
+
+
+def test_choose_validations():
+    game = make_game({"a": [3], "b": [2, 4]})
+    game.rules = RuleConfig.from_payload({"obligado_modes": ["indio"]})
+    obligado.start(game, "a")
+    assert obligado.choose(game, "b", "indio")
+    assert obligado.choose(game, "a", "ciego"), "modalidad deshabilitada"
+    assert obligado.choose(game, "a", "indio") is None
+    assert obligado.choose(game, "a", "indio"), "ya elegida"
+
+
+def test_bot_does_not_use_hidden_dice():
+    game = make_game({"a": [3], "b": [2, 4]})
+    game.players["b"].is_bot = True
+    obligado.start(game, "a")
+    obligado.choose(game, "a", "indio")
+    view = bot_engine._view_for(game, "b")
+    assert view.players["b"].dice == []
+    assert game.players["b"].dice == [2, 4], "el juego real no se toca"
+    for difficulty in ("easy", "medium", "hard", "very_hard", "expert"):
+        game.players["b"].bot_difficulty = difficulty
+        decision = bot_engine.decide(game, "b")
+        assert decision.get("action") in {"bid", "paso", "dudo", "calzo"}
+
+
+# ---------------------------------------------------------------- flujo en el manager
+
+@pytest.fixture
+def fast(monkeypatch):
+    monkeypatch.setattr("game.manager.REVEAL_SECONDS", 0)
+
+
+def test_loss_to_one_die_starts_obligado(manager, fast):
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5], "c": [6, 1]}, current="a")
+    run(manager._apply_loss("test", game, "a"))
+
+    assert game.obligado is not None and game.obligado.player_id == "a"
+    assert ws["b"].of_type("obligado_choose")[-1]["modes"] == ["ciego", "indio"]
+    assert not ws["b"].of_type("turn"), "nadie juega hasta elegir la modalidad"
+    dice_msg = ws["b"].of_type("your_dice")[-1]
+    assert dice_msg["dice"] == [] and dice_msg["dice_hidden"]
+
+    manager.last_message_at.clear()
+    run(manager.handle_message("test", "a", {"type": "bid", "quantity": 1, "face": 3}))
+    assert game.current_bid is None, "no se apuesta antes de elegir"
+
+    manager.last_message_at.clear()
+    run(manager.handle_message("test", "b", {"type": "obligado_mode", "mode": "ciego"}))
+    assert game.obligado.mode is None, "solo el que obliga elige"
+
+    manager.last_message_at.clear()
+    run(manager.handle_message("test", "a", {"type": "obligado_mode", "mode": "ciego", "see_own": True}))
+    assert game.obligado.mode == "ciego" and game.obligado.see_own
+    assert ws["a"].of_type("your_dice")[-1]["dice"] == game.players["a"].dice
+    assert ws["b"].of_type("your_dice")[-1]["dice"] == []
+    assert ws["c"].of_type("turn")[-1]["obligado"]["mode"] == "ciego"
+
+
+def test_indio_sends_others_dice(manager, fast):
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5], "c": [6, 1]}, current="a")
+    run(manager._apply_loss("test", game, "a"))
+    manager.last_message_at.clear()
+    run(manager.handle_message("test", "a", {"type": "obligado_mode", "mode": "indio"}))
+    msg = ws["b"].of_type("your_dice")[-1]
+    assert msg["dice"] == []
+    assert msg["visible_dice"] == {"a": game.players["a"].dice, "c": game.players["c"].dice}
+
+
+def test_obligado_ends_with_the_round(manager, fast):
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5], "c": [6, 1]}, current="a")
+    run(manager._apply_loss("test", game, "a"))
+    manager.last_message_at.clear()
+    run(manager.handle_message("test", "a", {"type": "obligado_mode", "mode": "ciego"}))
+    run(manager._apply_loss("test", game, "c"))  # c queda con un dado: su propio obligado
+    assert game.obligado.player_id == "c"
+    manager.last_message_at.clear()
+    run(manager.handle_message("test", "c", {"type": "obligado_mode", "mode": "indio"}))
+    run(manager._apply_loss("test", game, "b"))  # b pasa de 2 a 1 -> obligado de b
+    assert game.obligado.player_id == "b"
+    manager.last_message_at.clear()
+    run(manager.handle_message("test", "b", {"type": "obligado_mode", "mode": "indio"}))
+
+    # a recupera un dado y vuelve a perderlo: no obliga de nuevo
+    game.players["a"].dice_count = 2
+    run(manager._apply_loss("test", game, "a"))
+    assert game.obligado is None
+    assert ws["a"].of_type("your_dice")[-1]["dice"] == game.players["a"].dice
+
+
+def test_obligador_disconnect_picks_default_mode(manager, fast):
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5], "c": [6, 1]}, current="a")
+    run(manager._apply_loss("test", game, "a"))
+    run(manager.disconnect("test", "a"))
+    assert game.obligado.mode == "ciego"
+    assert ws["b"].of_type("turn"), "la ronda sigue sin el que obliga"
+
+
+def test_bot_obligador_chooses_by_itself(manager, fast, monkeypatch):
+    monkeypatch.setattr("game.manager.random.uniform", lambda a, b: 0)
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5], "c": [6, 1]}, current="a")
+    game.players["a"].is_bot = True
+
+    async def scenario():
+        import asyncio
+        await manager._apply_loss("test", game, "a")
+        await asyncio.sleep(0.05)
+
+    run(scenario())
+    assert game.obligado.mode in {"ciego", "indio"}

@@ -50,6 +50,37 @@ class Bid:
         }
 
 
+OBLIGADO_MODES = ("ciego", "indio")  # ciego: nadie ve; indio: ves los ajenos, no el tuyo
+
+
+@dataclass
+class ObligadoState:
+    """Ronda de obligado en curso. mode es None mientras el que obliga elige."""
+    player_id: str
+    mode: Optional[str] = None
+    see_own: bool = False  # solo modo ciego: el que obliga decidió ver su dado
+
+    def to_dict(self) -> dict:
+        return {"player_id": self.player_id, "mode": self.mode, "see_own": self.see_own}
+
+    @classmethod
+    def from_dict(cls, data: Optional[dict]) -> Optional["ObligadoState"]:
+        if not isinstance(data, dict) or not data.get("player_id"):
+            return None
+        mode = data.get("mode")
+        return cls(
+            player_id=data["player_id"],
+            mode=mode if mode in OBLIGADO_MODES else None,
+            see_own=bool(data.get("see_own", False)),
+        )
+
+
+def _clean_obligado_modes(value, fallback: list) -> list:
+    if not isinstance(value, (list, tuple)):
+        return list(fallback)
+    return [m for m in OBLIGADO_MODES if m in value]
+
+
 @dataclass
 class RuleConfig:
     elimination_mode: str = "winner"  # winner | loser
@@ -59,6 +90,8 @@ class RuleConfig:
     allow_throwable_emojis: bool = True
     bot_chat_enabled: bool = True
     allow_ghost_gavilan: bool = False
+    # Modalidades de obligado habilitadas; vacía = sin obligado
+    obligado_modes: list = field(default_factory=lambda: list(OBLIGADO_MODES))
 
     def to_dict(self) -> dict:
         return {
@@ -69,6 +102,7 @@ class RuleConfig:
             "allow_throwable_emojis": self.allow_throwable_emojis,
             "bot_chat_enabled": self.bot_chat_enabled,
             "allow_ghost_gavilan": self.allow_ghost_gavilan,
+            "obligado_modes": list(self.obligado_modes),
         }
 
     @classmethod
@@ -83,6 +117,7 @@ class RuleConfig:
                 allow_throwable_emojis=base.allow_throwable_emojis,
                 bot_chat_enabled=base.bot_chat_enabled,
                 allow_ghost_gavilan=base.allow_ghost_gavilan,
+                obligado_modes=list(base.obligado_modes),
             )
 
         elimination_mode = payload.get("elimination_mode", base.elimination_mode)
@@ -113,6 +148,9 @@ class RuleConfig:
             allow_ghost_gavilan=bool(
                 payload.get("allow_ghost_gavilan", base.allow_ghost_gavilan)
             ),
+            obligado_modes=_clean_obligado_modes(
+                payload.get("obligado_modes", base.obligado_modes), base.obligado_modes
+            ),
         )
 
 
@@ -138,6 +176,8 @@ class Game:
     ghost_failures: dict = field(default_factory=dict)  # pid → fallos fantasma acumulados
     ghost_cooldown: dict = field(default_factory=dict)   # pid → rondas restantes de espera fantasma
     initial_total_dice: int = 0  # suma de dados al empezar la partida (para ratio fantasma)
+    obligado: Optional[ObligadoState] = None  # ronda de obligado en curso
+    obligado_used: set = field(default_factory=set)  # jugadores que ya obligaron
 
     # Estadísticas divertidas de fin de partida
     pasos_count: dict = field(default_factory=dict)       # pid → pasos realizados
@@ -261,6 +301,12 @@ class Game:
         if self.current_bid is None:
             return True
         old = self.current_bid
+
+        # Obligado: la pinta no se cambia, salvo un jugador con un solo dado
+        if self.obligado is not None and bid.face != old.face:
+            bidder = self.players.get(bid.player_id)
+            if not bidder or bidder.dice_count != 1:
+                return False
 
         # Regular → Ases: mínimo ceil(old_quantity / 2)
         if old.face != 1 and bid.face == 1:
