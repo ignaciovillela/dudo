@@ -1,0 +1,725 @@
+'use strict';
+
+// ════════════════════════════════  MESA 3D  ═════════════════════════════════
+// Capa visual con Three.js debajo de la interfaz de la partida: mesa de paño,
+// cachos de cuero sobre los dados de cada rival y los dados propios en 3D.
+// No sabe nada de reglas: app.js le pasa una foto del estado con sync() y
+// esta capa solo la dibuja. Si WebGL no está o Three.js no carga, la mesa 2D
+// de siempre sigue funcionando y el botón de la barra de stats se oculta.
+//
+// Rendimiento: Three.js (subset en static/vendor) se carga recién al entrar a
+// la partida, no hay sombras reales ni texturas descargadas (todo se pinta en
+// canvas al iniciar) y solo se dibuja un cuadro cuando algo cambia o anima.
+
+(function () {
+  const PREF_KEY = 'dudoTable3d';
+  const ASSET_VERSION = (() => {
+    try { return new URL(document.currentScript.src).searchParams.get('v') || ''; }
+    catch { return ''; }
+  })();
+  const THREE_URL = '/static/vendor/three-dudo.min.js' + (ASSET_VERSION ? `?v=${ASSET_VERSION}` : '');
+
+  // Óvalo de la mesa en pantalla: el mismo que dibuja .game-table::after en style.css.
+  const OVAL = { cx: 0.50, cy: 0.47, rx: 0.41, ry: 0.31 };
+
+  // Caras del BoxGeometry en orden [+x, -x, +y, -y, +z, -z]; las opuestas suman 7.
+  const FACE_VALUES = [3, 4, 1, 6, 2, 5];
+  const PIPS = {
+    1: [[1, 1]],
+    2: [[0, 2], [2, 0]],
+    3: [[0, 2], [1, 1], [2, 0]],
+    4: [[0, 0], [0, 2], [2, 0], [2, 2]],
+    5: [[0, 0], [0, 2], [1, 1], [2, 0], [2, 2]],
+    6: [[0, 0], [0, 2], [1, 0], [1, 2], [2, 0], [2, 2]],
+  };
+
+  const reduceMotion = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  function webglAvailable() {
+    try {
+      const c = document.createElement('canvas');
+      return !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl')));
+    } catch {
+      return false;
+    }
+  }
+
+  function loadPref() {
+    try { return localStorage.getItem(PREF_KEY) !== 'off'; } catch { return true; }
+  }
+
+  function savePref(on) {
+    try { localStorage.setItem(PREF_KEY, on ? 'on' : 'off'); } catch { /* sin storage */ }
+  }
+
+  function isMatch(value, face) {
+    return face != null && (value === face || (value === 1 && face !== 1));
+  }
+
+  const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+  const easeInOutQuad = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+  function easeOutBounce(t) {
+    const n = 7.5625, d = 2.75;
+    if (t < 1 / d) return n * t * t;
+    if (t < 2 / d) return n * (t -= 1.5 / d) * t + 0.75;
+    if (t < 2.5 / d) return n * (t -= 2.25 / d) * t + 0.9375;
+    return n * (t -= 2.625 / d) * t + 0.984375;
+  }
+
+  // ── Texturas pintadas en canvas (sin descargas) ──────────────────────────
+  function makeCanvas(size) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    return c;
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function paintDieFace(value, match) {
+    const S = 128;
+    const c = makeCanvas(S);
+    const ctx = c.getContext('2d');
+    // Borde más oscuro: simula el canto redondeado del dado.
+    ctx.fillStyle = '#cfc6b6';
+    ctx.fillRect(0, 0, S, S);
+    const g = ctx.createLinearGradient(0, 0, S, S);
+    g.addColorStop(0, '#fffdf8');
+    g.addColorStop(1, '#ece6db');
+    ctx.fillStyle = g;
+    roundRect(ctx, 5, 5, S - 10, S - 10, 22);
+    ctx.fill();
+
+    const step = (S - 2 * 30) / 2;
+    const r = value === 1 ? 15 : 11;
+    for (const [row, col] of PIPS[value]) {
+      const x = 30 + col * step;
+      const y = 30 + row * step;
+      if (match) {
+        ctx.shadowColor = 'rgba(232,184,109,0.9)';
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = '#d99a2b';
+      } else {
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#1c2b3a';
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return c;
+  }
+
+  function paintFelt() {
+    const S = 512;
+    const c = makeCanvas(S);
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    g.addColorStop(0, '#2e8a52');
+    g.addColorStop(0.45, '#226b40');
+    g.addColorStop(0.85, '#18532f');
+    g.addColorStop(1, '#123f24');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    // Grano del paño.
+    const img = ctx.getImageData(0, 0, S, S);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const n = (Math.random() - 0.5) * 14;
+      d[i] += n; d[i + 1] += n; d[i + 2] += n;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  function paintLeather() {
+    const W = 256, H = 128;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#7a4a26');
+    g.addColorStop(1, '#4d2b15');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 900; i++) {
+      ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.12})`;
+      ctx.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+    }
+    // Costuras (v de la LatheGeometry va de la boca a la base del cacho).
+    ctx.strokeStyle = 'rgba(232,184,109,0.75)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    for (const y of [H * 0.14, H * 0.72]) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+    return c;
+  }
+
+  function paintBlob() {
+    const S = 64;
+    const c = makeCanvas(S);
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    g.addColorStop(0, 'rgba(0,0,0,0.5)');
+    g.addColorStop(0.6, 'rgba(0,0,0,0.22)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    return c;
+  }
+
+  // ── Escena ───────────────────────────────────────────────────────────────
+  class Table3DScene {
+    constructor(THREE, host) {
+      this.T = THREE;
+      this.host = host;
+      this.tweens = [];
+      this.raf = 0;
+      this.dirty = true;
+      this.lost = false;
+      this.snapshot = null;
+      this.seats = new Map();   // pid → { group, cup, dice[], shadow, lifted, angle }
+      this.myDice = [];         // meshes
+      this.myKey = '';
+      this.matchFace = null;
+      this.layout = null;
+
+      const W = Math.max(1, host.clientWidth);
+      const H = Math.max(1, host.clientHeight);
+      const dpr = window.devicePixelRatio || 1;
+      const renderer = new THREE.WebGLRenderer({
+        antialias: dpr < 1.5,
+        alpha: true,
+        powerPreference: 'low-power',
+      });
+      renderer.setClearColor(0x000000, 0);
+      renderer.setPixelRatio(Math.min(dpr, W < 768 ? 1.5 : 2));
+      renderer.setSize(W, H, false);
+      renderer.domElement.className = 'table3d-canvas';
+      renderer.domElement.setAttribute('aria-hidden', 'true');
+      this.renderer = renderer;
+
+      this.scene = new THREE.Scene();
+      this.camera = new THREE.PerspectiveCamera(34, W / H, 0.1, 200);
+      this.camera.position.set(0, 13, 11);
+      this.camera.lookAt(0, 0, 0);
+
+      this.scene.add(new THREE.HemisphereLight(0xfff3dc, 0x0b2214, 1.7));
+      const sun = new THREE.DirectionalLight(0xffffff, 1.9);
+      sun.position.set(4, 12, 6);
+      this.scene.add(sun);
+
+      this._buildMaterials();
+      this.tableGroup = new THREE.Group();
+      this.scene.add(this.tableGroup);
+      this.myGroup = new THREE.Group();
+      this.scene.add(this.myGroup);
+
+      this.raycaster = new THREE.Raycaster();
+      this.ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+      renderer.domElement.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        this.lost = true;
+        this.onLost?.();
+      });
+
+      this.resizeObs = new ResizeObserver(() => this.resize());
+      this.resizeObs.observe(host);
+      this.resize();
+    }
+
+    _buildMaterials() {
+      const T = this.T;
+      const tex = (canvas) => {
+        const t = new T.CanvasTexture(canvas);
+        t.colorSpace = T.SRGBColorSpace;
+        t.anisotropy = 2;
+        return t;
+      };
+      const faceMats = (match) => {
+        const byValue = {};
+        for (let v = 1; v <= 6; v++) {
+          byValue[v] = new T.MeshPhongMaterial({
+            map: tex(paintDieFace(v, match)),
+            shininess: 40,
+            specular: 0x333333,
+            emissive: match ? 0x2a1c00 : 0x000000,
+          });
+        }
+        return FACE_VALUES.map((v) => byValue[v]);
+      };
+      this.mats = {
+        die: faceMats(false),
+        dieMatch: faceMats(true),
+        felt: new T.MeshLambertMaterial({ map: tex(paintFelt()) }),
+        wood: new T.MeshPhongMaterial({ color: 0x3d2413, shininess: 30, specular: 0x221100 }),
+        gold: new T.MeshPhongMaterial({ color: 0xe8b86d, shininess: 60, specular: 0x665533 }),
+        leather: new T.MeshLambertMaterial({ map: tex(paintLeather()), side: T.DoubleSide }),
+        blob: new T.MeshBasicMaterial({ map: tex(paintBlob()), transparent: true, depthWrite: false }),
+      };
+      this.geo = {
+        die: new T.BoxGeometry(1, 1, 1),
+        blob: new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+        // Cacho boca abajo: radio 1 en la boca, alto ~1.45. Se escala a 1.6 dados de rival.
+        cup: new T.LatheGeometry([
+          new T.Vector2(1.0, 0.0),
+          new T.Vector2(1.03, 0.06),
+          new T.Vector2(0.98, 0.14),
+          new T.Vector2(0.9, 0.8),
+          new T.Vector2(0.84, 1.32),
+          new T.Vector2(0.7, 1.42),
+          new T.Vector2(0.0, 1.45),
+        ], 28),
+      };
+    }
+
+    // ── Geometría de pantalla ↔ mesa ──
+    screenToGround(x, y) {
+      const T = this.T;
+      const ndc = new T.Vector2((x / this.W) * 2 - 1, -(y / this.H) * 2 + 1);
+      this.raycaster.setFromCamera(ndc, this.camera);
+      const p = new T.Vector3();
+      return this.raycaster.ray.intersectPlane(this.ground, p) ? p : null;
+    }
+
+    resize() {
+      if (this.lost) return;
+      const W = this.host.clientWidth;
+      const H = this.host.clientHeight;
+      if (!W || !H) return;
+      this.W = W;
+      this.H = H;
+      this.renderer.setSize(W, H, false);
+      this.camera.aspect = W / H;
+      // En pantallas angostas la cámara mira más desde arriba para que la mesa no se aplaste.
+      const portrait = W < H;
+      this.camera.position.set(0, portrait ? 15 : 13, portrait ? 8 : 11);
+      this.camera.lookAt(0, 0, 0);
+      this.camera.updateProjectionMatrix();
+      this._fitTable();
+      if (this.snapshot) this._layout(this.snapshot, { instant: true });
+      this.requestRender();
+    }
+
+    // Ajusta la mesa al mismo óvalo que ocupaba la mesa 2D, así las cartas de
+    // jugadores, la apuesta y el área propia (DOM) siguen calzando encima.
+    _fitTable() {
+      const T = this.T;
+      const { W, H } = this;
+      const far = this.screenToGround(W * OVAL.cx, H * (OVAL.cy - OVAL.ry));
+      const near = this.screenToGround(W * OVAL.cx, H * (OVAL.cy + OVAL.ry));
+      const left = this.screenToGround(W * (OVAL.cx - OVAL.rx), H * OVAL.cy);
+      const right = this.screenToGround(W * (OVAL.cx + OVAL.rx), H * OVAL.cy);
+      if (!far || !near || !left || !right) return;
+      const cz = (far.z + near.z) / 2;
+      const rz = (near.z - far.z) / 2;
+      const rx = (right.x - left.x) / 2;
+
+      // Tamaño de dado propio: 7,5% del lado corto de la pantalla, entre 30 y 58 px.
+      const targetPx = Math.max(30, Math.min(58, Math.min(W, H) * 0.075));
+      const myRowY = H * (OVAL.cy + OVAL.ry * 0.74);
+      const a = this.screenToGround(W / 2, myRowY);
+      const b = this.screenToGround(W / 2 + targetPx, myRowY);
+      const die = a && b ? a.distanceTo(b) : rx * 0.08;
+
+      this.layout = { cz, rx, rz, die, oppDie: die * 0.45, myZ: a ? a.z : cz + rz * 0.74 };
+
+      // Reconstruir la mesa (solo pasa al cambiar el tamaño de la ventana).
+      const g = this.tableGroup;
+      for (const child of [...g.children]) {
+        g.remove(child);
+        if (child.geometry !== this.geo.blob) child.geometry.dispose();
+      }
+      g.position.set(0, 0, cz);
+
+      const felt = new T.Mesh(new T.CircleGeometry(1, 96).rotateX(-Math.PI / 2), this.mats.felt);
+      felt.scale.set(rx, 1, rz);
+      g.add(felt);
+
+      const ellipse = (sx, sz, y) => {
+        const pts = [];
+        for (let i = 0; i < 96; i++) {
+          const t = (i / 96) * Math.PI * 2;
+          pts.push(new T.Vector3(Math.cos(t) * sx, y, Math.sin(t) * sz));
+        }
+        return new T.CatmullRomCurve3(pts, true);
+      };
+      const rim = rx * 0.045;
+      g.add(new T.Mesh(new T.TubeGeometry(ellipse(rx + rim * 0.7, rz + rim * 0.7, rim * 0.35), 160, rim, 10, true), this.mats.wood));
+      g.add(new T.Mesh(new T.TubeGeometry(ellipse(rx - rim * 0.45, rz - rim * 0.45, rim * 0.08), 160, rim * 0.12, 6, true), this.mats.gold));
+
+      const apron = new T.Mesh(new T.CylinderGeometry(1, 0.96, 1, 96, 1, true), this.mats.wood);
+      apron.scale.set(rx + rim * 1.2, rim * 6, rz + rim * 1.2);
+      apron.position.y = -rim * 3;
+      g.add(apron);
+    }
+
+    // ── Objetos ──
+    _makeDie(value, size) {
+      const T = this.T;
+      const group = new T.Group();
+      const mesh = new T.Mesh(this.geo.die, this.mats.die);
+      mesh.scale.setScalar(size);
+      const shadow = new T.Mesh(this.geo.blob, this.mats.blob);
+      shadow.scale.setScalar(size * 1.7);
+      shadow.position.y = 0.002;
+      group.add(shadow, mesh);
+      group.userData = { value, size, mesh, shadow };
+      mesh.position.y = size / 2;
+      mesh.quaternion.copy(this._faceUpQuat(value, Math.random() * Math.PI * 2));
+      return group;
+    }
+
+    _faceUpQuat(value, yaw) {
+      const T = this.T;
+      const e = {
+        1: [0, 0, 0],
+        6: [Math.PI, 0, 0],
+        3: [0, 0, Math.PI / 2],
+        4: [0, 0, -Math.PI / 2],
+        2: [-Math.PI / 2, 0, 0],
+        5: [Math.PI / 2, 0, 0],
+      }[value] || [0, 0, 0];
+      const face = new T.Quaternion().setFromEuler(new T.Euler(e[0], e[1], e[2]));
+      const turn = new T.Quaternion().setFromEuler(new T.Euler(0, yaw, 0));
+      return turn.multiply(face);
+    }
+
+    _setDieMatch(die, face) {
+      die.userData.mesh.material = isMatch(die.userData.value, face) ? this.mats.dieMatch : this.mats.die;
+    }
+
+    _makeSeat() {
+      const T = this.T;
+      const group = new T.Group();
+      const cupPivot = new T.Group();
+      const cup = new T.Mesh(this.geo.cup, this.mats.leather);
+      cupPivot.add(cup);
+      const shadow = new T.Mesh(this.geo.blob, this.mats.blob);
+      shadow.position.y = 0.003;
+      const diceGroup = new T.Group();
+      group.add(shadow, diceGroup, cupPivot);
+      this.scene.add(group);
+      return { group, cupPivot, cup, shadow, diceGroup, dice: [], lifted: false, diceKey: '', liftT: 0 };
+    }
+
+    // Posiciones de n dados bajo un cacho, en unidades de "dado".
+    _clusterOffsets(n) {
+      const s = 1.18;
+      const layouts = {
+        1: [[0, 0]],
+        2: [[-0.55, 0], [0.55, 0]],
+        3: [[-0.55, 0.45], [0.55, 0.45], [0, -0.5]],
+        4: [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]],
+        5: [[-0.62, -0.62], [0.62, -0.62], [-0.62, 0.62], [0.62, 0.62], [0, 0]],
+      };
+      return (layouts[Math.min(5, Math.max(1, n))] || []).map(([x, z]) => [x * s, z * s]);
+    }
+
+    // ── Sincronización con el estado del juego ──
+    sync(snap, opts = {}) {
+      if (this.lost) return;
+      this.snapshot = snap;
+      this._layout(snap, opts);
+      this.requestRender();
+    }
+
+    _layout(snap, opts = {}) {
+      const L = this.layout;
+      if (!L) return;
+      const instant = reduceMotion || !!opts.instant;
+      const face = snap.phase === 'reveal' ? snap.matchFace : null;
+      this.matchFace = face;
+
+      // Rivales: cacho en el ángulo de su carta, a ~60% del radio de la mesa.
+      const alive = new Set();
+      snap.seats.forEach((seat, idx) => {
+        if (!(seat.diceCount > 0) && !seat.revealed?.length) return;
+        alive.add(seat.pid);
+        let s = this.seats.get(seat.pid);
+        if (!s) { s = this._makeSeat(); this.seats.set(seat.pid, s); }
+
+        const p = this.screenToGround(seat.x, seat.y);
+        let ux = p ? p.x / L.rx : 0;
+        let uz = p ? (p.z - L.cz) / L.rz : -1;
+        const len = Math.hypot(ux, uz) || 1;
+        ux /= len; uz /= len;
+        const k = snap.isSpectator ? 0.62 : 0.6;
+        s.group.position.set(ux * L.rx * k, 0, L.cz + uz * L.rz * k);
+        s.out = { x: ux, z: uz };
+
+        const r = L.oppDie * 1.6;
+        s.cupPivot.scale.setScalar(r);
+        s.shadow.scale.setScalar(r * 2.6);
+
+        const values = seat.revealed?.length ? seat.revealed : Array(seat.diceCount).fill(0);
+        const key = values.join(',');
+        if (key !== s.diceKey) {
+          s.diceKey = key;
+          for (const d of s.dice) s.diceGroup.remove(d);
+          const offs = this._clusterOffsets(values.length);
+          s.dice = values.map((v, i) => {
+            const d = this._makeDie(v || 1 + ((i * 2) % 6), L.oppDie);
+            d.position.set(offs[i][0] * L.oppDie, 0, offs[i][1] * L.oppDie);
+            s.diceGroup.add(d);
+            return d;
+          });
+        } else {
+          for (const d of s.dice) {
+            d.userData.mesh.scale.setScalar(L.oppDie);
+            d.userData.mesh.position.y = L.oppDie / 2;
+            d.userData.shadow.scale.setScalar(L.oppDie * 1.7);
+          }
+        }
+        for (const d of s.dice) this._setDieMatch(d, face);
+
+        const lift = snap.phase === 'reveal' && !!seat.revealed?.length;
+        if (lift !== s.lifted) {
+          s.lifted = lift;
+          this._animateCup(s, lift, instant ? 0 : idx * 70);
+        } else if (instant) {
+          this._applyCup(s, lift ? 1 : 0);
+        }
+        if ((opts.rollMine || opts.shakeCups) && !lift && !instant) this._shakeCup(s, idx * 50);
+        s.diceGroup.visible = s.lifted && s.liftT > 0.01;
+      });
+      for (const [pid, s] of this.seats) {
+        if (!alive.has(pid)) {
+          this.scene.remove(s.group);
+          this.seats.delete(pid);
+        }
+      }
+
+      // Dados propios en fila frente a mí.
+      const mine = snap.myDice || [];
+      const key = mine.join(',');
+      if (key !== this.myKey) {
+        this.myKey = key;
+        for (const d of this.myDice) this.myGroup.remove(d);
+        this.myDice = mine.map((v) => this._makeDie(v, L.die));
+        this.myDice.forEach((d) => this.myGroup.add(d));
+        this._placeMyDice();
+        if (opts.rollMine && !instant) this._rollMyDice();
+      } else {
+        for (const d of this.myDice) {
+          d.userData.size = L.die;
+          d.userData.mesh.scale.setScalar(L.die);
+          if (!d.userData.rolling) d.userData.mesh.position.y = L.die / 2;
+          d.userData.shadow.scale.setScalar(L.die * 1.7);
+        }
+        this._placeMyDice();
+        if (opts.rollMine && !instant) this._rollMyDice();
+      }
+      for (const d of this.myDice) this._setDieMatch(d, face);
+    }
+
+    _placeMyDice() {
+      const L = this.layout;
+      const n = this.myDice.length;
+      const gap = L.die * 1.32;
+      this.myDice.forEach((d, i) => {
+        d.position.set((i - (n - 1) / 2) * gap, 0, L.myZ);
+      });
+    }
+
+    // ── Animaciones ──
+    _tween(duration, delay, step, done) {
+      this.tweens.push({ start: performance.now() + delay, duration, step, done });
+      this.requestRender();
+    }
+
+    _rollMyDice() {
+      const T = this.T;
+      this.myDice.forEach((d, i) => {
+        const { mesh, shadow, size, value } = d.userData;
+        const endQ = this._faceUpQuat(value, (Math.random() - 0.5) * 0.6);
+        const startQ = new T.Quaternion().setFromEuler(new T.Euler(
+          Math.random() * Math.PI * 4, Math.random() * Math.PI * 4, Math.random() * Math.PI * 4));
+        const fromX = (Math.random() - 0.5) * size * 2;
+        const fromZ = -size * (2 + Math.random() * 1.5);
+        const fromY = size * (3 + Math.random() * 1.5);
+        d.userData.rolling = true;
+        mesh.quaternion.copy(startQ);
+        mesh.position.set(fromX, fromY, fromZ);
+        this._tween(720, i * 70, (t) => {
+          const k = easeOutCubic(t);
+          mesh.position.x = fromX * (1 - k);
+          mesh.position.z = fromZ * (1 - k);
+          mesh.position.y = size / 2 + (fromY - size / 2) * (1 - easeOutBounce(t));
+          mesh.quaternion.copy(startQ).slerp(endQ, k);
+          shadow.position.x = mesh.position.x;
+          shadow.position.z = mesh.position.z;
+        }, () => {
+          mesh.position.set(0, size / 2, 0);
+          mesh.quaternion.copy(endQ);
+          shadow.position.set(0, 0.002, 0);
+          d.userData.rolling = false;
+        });
+      });
+    }
+
+    _applyCup(s, t) {
+      s.liftT = t;
+      const out = s.out || { x: 0, z: -1 };
+      const r = s.cupPivot.scale.x;
+      // Se levanta y se inclina hacia afuera de la mesa, dejando ver los dados.
+      s.cupPivot.position.set(out.x * r * 1.3 * t, r * 1.5 * Math.sin(t * Math.PI / 2), out.z * r * 1.3 * t);
+      s.cupPivot.rotation.set(out.z * 0.55 * t, 0, -out.x * 0.55 * t);
+      s.shadow.position.set(out.x * r * 1.3 * t, 0.003, out.z * r * 1.3 * t);
+      s.diceGroup.visible = s.lifted && t > 0.01;
+    }
+
+    _animateCup(s, up, delay) {
+      if (!delay && reduceMotion) { this._applyCup(s, up ? 1 : 0); return; }
+      const from = s.liftT;
+      const to = up ? 1 : 0;
+      this._tween(up ? 480 : 380, delay, (t) => this._applyCup(s, from + (to - from) * easeInOutQuad(t)),
+        () => this._applyCup(s, to));
+    }
+
+    _shakeCup(s, delay) {
+      this._tween(560, delay, (t) => {
+        const a = Math.sin(t * Math.PI * 6) * (1 - t) * 0.12;
+        s.cup.rotation.set(a, 0, a * 0.7);
+        s.cup.position.y = Math.abs(Math.sin(t * Math.PI * 3)) * (1 - t) * 0.12;
+      }, () => {
+        s.cup.rotation.set(0, 0, 0);
+        s.cup.position.y = 0;
+      });
+    }
+
+    // ── Bucle de dibujo: solo corre mientras hay animaciones ──
+    requestRender() {
+      this.dirty = true;
+      if (!this.raf && !this.lost) this.raf = requestAnimationFrame(() => this._frame());
+    }
+
+    _frame() {
+      this.raf = 0;
+      if (this.lost) return;
+      const now = performance.now();
+      const pending = [];
+      for (const tw of this.tweens) {
+        if (now < tw.start) { pending.push(tw); continue; }
+        const t = Math.min(1, (now - tw.start) / tw.duration);
+        tw.step(t);
+        if (t >= 1) tw.done?.(); else pending.push(tw);
+      }
+      this.tweens = pending;
+      if (this.dirty || this.tweens.length) {
+        this.renderer.render(this.scene, this.camera);
+        this.dirty = false;
+      }
+      if (this.tweens.length) this.raf = requestAnimationFrame(() => this._frame());
+    }
+
+    dispose() {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      this.resizeObs.disconnect();
+      this.renderer.dispose();
+      this.renderer.domElement.remove();
+    }
+  }
+
+  // ── API pública para app.js ──────────────────────────────────────────────
+  const Table3D = {
+    supported: webglAvailable(),
+    enabled: loadPref(),
+    onChange: null,   // (activa: boolean) => void
+    _host: null,
+    _scene: null,
+    _loading: null,
+    _pending: null,
+
+    isActive() {
+      return !!(this._scene && !this._scene.lost && this._host);
+    },
+
+    show(host) {
+      this._host = host;
+      if (!this.supported || !this.enabled) return;
+      if (this._scene) {
+        if (!this._scene.renderer.domElement.isConnected) host.prepend(this._scene.renderer.domElement);
+        this._notify();
+        return;
+      }
+      this._load(host);
+    },
+
+    hide() {
+      this._host = null;
+      if (this._scene) {
+        this._scene.dispose();
+        this._scene = null;
+      }
+      this._notify();
+    },
+
+    sync(snapshot, opts) {
+      this._pending = snapshot;
+      if (this.isActive()) this._scene.sync(snapshot, opts);
+    },
+
+    toggle() {
+      this.enabled = !this.enabled;
+      savePref(this.enabled);
+      const host = this._host;
+      if (this.enabled && host) {
+        this.show(host);
+      } else if (this._scene) {
+        this._scene.dispose();
+        this._scene = null;
+        this._notify();
+      }
+      return this.enabled;
+    },
+
+    _notify() {
+      try { this.onChange?.(this.isActive()); } catch (e) { console.error(e); }
+    },
+
+    async _load(host) {
+      if (this._loading) return this._loading;
+      this._loading = (async () => {
+        try {
+          const THREE = await import(THREE_URL);
+          if (this._host !== host || !this.enabled) return;
+          const scene = new Table3DScene(THREE, host);
+          host.prepend(scene.renderer.domElement);
+          scene.onLost = () => {
+            this.supported = false;
+            scene.dispose();
+            if (this._scene === scene) this._scene = null;
+            this._notify();
+          };
+          this._scene = scene;
+          if (this._pending) scene.sync(this._pending, { instant: true });
+          this._notify();
+        } catch (e) {
+          console.warn('Mesa 3D no disponible, se usa la mesa 2D:', e);
+          this.supported = false;
+          this._notify();
+        } finally {
+          this._loading = null;
+        }
+      })();
+      return this._loading;
+    },
+  };
+
+  window.Table3D = Table3D;
+})();

@@ -1596,6 +1596,30 @@ input.input-error {
   animation: table-glow-pulse 4s ease-in-out infinite;
 }
 
+/* ── Mesa 3D (static/table3d.js) ──
+   El canvas queda sobre el fondo de la mesa y bajo las cartas, la apuesta y
+   el área propia. Con .table-3d el óvalo 2D, los dados propios y los dados
+   perdidos se dibujan en 3D, así que se ocultan aquí. */
+.table3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 1;
+  pointer-events: none;
+  animation: table3d-in 0.5s ease-out;
+}
+@keyframes table3d-in { from { opacity: 0; } to { opacity: 1; } }
+.game-table.table-3d::after { display: none; }
+.game-table.table-3d #my-dice-container,
+.game-table.table-3d .player-lost-dice,
+.game-table.table-3d .my-lost-dice { display: none !important; }
+.game-table.table-3d .my-area { padding: 8px 22px 10px; gap: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .table3d-canvas { animation: none; }
+}
+
 /* ── Other players (around the table) ── */
 .other-players {
   position: absolute;

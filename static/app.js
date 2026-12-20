@@ -100,8 +100,9 @@ function animateDieCup(pid, type) {
   let refEl;
 
   if (isMe) {
-    // Para mí: usar my-dice-row como referencia
-    refEl = document.querySelector('#my-dice-row');
+    // Para mí: usar my-dice-row como referencia (con la mesa 3D la fila 2D está oculta)
+    const row = document.querySelector('#my-dice-row');
+    refEl = row?.offsetParent ? row : document.querySelector('.my-area');
   } else {
     // Para otros: usar la zona de dados perdidos si está visible, si no la carta
     const card = document.querySelector(`.player-card[data-pid="${pid}"]`);
@@ -4564,6 +4565,7 @@ function renderOtherPlayers() {
   }
 
   positionPlayers();
+  syncTable3D();
 }
 
 function renderMyDice(animate = false) {
@@ -4574,6 +4576,7 @@ function renderMyDice(animate = false) {
   const wrap = buildDiceRows(S.myDice, { size: null, matchFace, revealed: inReveal });
   row.appendChild(wrap);
   if (animate && !inReveal) animateRoll(row);
+  syncTable3D({ rollMine: animate && !inReveal });
 
   // Mostrar dados perdidos fuera del my-area, entre éste y el centro
   const totalDice = 5;
@@ -5583,6 +5586,10 @@ function showScreen(name) {
     el.classList.add('active');
   }
   setScreenAwake(name === 'game');
+  if (window.Table3D) {
+    if (name === 'game') window.Table3D.show(document.querySelector('.game-table'));
+    else window.Table3D.hide();
+  }
 }
 
 // Mantener la pantalla encendida durante la partida (Screen Wake Lock API).
@@ -5842,8 +5849,69 @@ function positionPlayers() {
 }
 
 window.addEventListener('resize', () => {
-  if (S.phase === 'playing' || S.phase === 'reveal') positionPlayers();
+  if (S.phase === 'playing' || S.phase === 'reveal') {
+    positionPlayers();
+    syncTable3D();
+  }
 });
+
+// ══════════════════════════════  MESA 3D  ══════════════════════════════════
+// static/table3d.js dibuja la mesa con Three.js debajo de esta interfaz.
+// Aquí solo se le pasa una foto del estado; si no está disponible, la mesa 2D sigue igual.
+function syncTable3D(opts) {
+  if (!window.Table3D?.isActive()) return;
+  const table = document.querySelector('.game-table');
+  if (!table) return;
+  const seats = [];
+  table.querySelectorAll('.player-card[data-pid]').forEach(card => {
+    const pid = card.dataset.pid;
+    const p = S.players[pid];
+    if (!p) return;
+    seats.push({
+      pid,
+      x: parseFloat(card.style.left) || 0,
+      y: parseFloat(card.style.top) || 0,
+      diceCount: p.dice_count || 0,
+      revealed: S.phase === 'reveal' ? (S.revealDice[pid] || null) : null,
+    });
+  });
+  window.Table3D.sync({
+    phase: S.phase,
+    isSpectator: S.isSpectator,
+    myDice: S.isSpectator ? [] : S.myDice,
+    matchFace: S.phase === 'reveal' ? S.revealBidFace : null,
+    seats,
+  }, opts);
+}
+
+function updateTable3DButton() {
+  const btn = document.getElementById('btn-table3d');
+  if (!btn || !window.Table3D) return;
+  btn.style.display = window.Table3D.supported ? '' : 'none';
+  const divider = btn.nextElementSibling;
+  if (divider?.classList.contains('stat-divider')) divider.style.display = btn.style.display;
+  const on = window.Table3D.enabled && window.Table3D.supported;
+  document.getElementById('table3d-label').textContent = on ? '3D' : '2D';
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+
+function toggleTable3D() {
+  if (!window.Table3D) return;
+  window.Table3D.toggle();
+  updateTable3DButton();
+}
+
+if (window.Table3D) {
+  window.Table3D.onChange = (active) => {
+    document.querySelector('.game-table')?.classList.toggle('table-3d', active);
+    updateTable3DButton();
+    if (S.phase === 'playing' || S.phase === 'reveal') {
+      positionPlayers();
+      syncTable3D();
+    }
+  };
+  updateTable3DButton();
+}
 
 /** Devuelve S.playerOrder empezando desde startId (inclusive), de forma circular,
  *  respetando S.direction (1 = horario, -1 = antihorario). */
