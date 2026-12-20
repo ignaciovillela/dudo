@@ -223,6 +223,9 @@ class Game:
         # Umbral: no fantasy si quedan ≤20% de los dados iniciales
         if self.total_dice() <= int(self.initial_total_dice * 0.2):
             return False
+        # En la ronda de obligado en póker indio los eliminados no participan
+        if self.obligado is not None and self.obligado.mode == "indio":
+            return False
         return True
 
     def active_players(self) -> list[str]:
@@ -284,13 +287,13 @@ class Game:
                 player.dice = []
 
     def count_dice(self, face: int) -> int:
-        """Count dice matching face. Ones are wild for faces 2-6."""
+        """Count dice matching face. Ones are wild for faces 2-6, salvo en el obligado."""
         total = 0
         for player in self.players.values():
             if player.connected:
                 for d in player.dice:
-                    if face == 1:
-                        total += d == 1
+                    if face == 1 or self.obligado is not None:
+                        total += d == face
                     else:
                         total += d == face or d == 1
         return total
@@ -307,6 +310,12 @@ class Game:
             bidder = self.players.get(bid.player_id)
             if not bidder or bidder.dice_count != 1:
                 return False
+
+        # Obligado: sin comodines, los ases son una pinta más y valen 1
+        if self.obligado is not None:
+            return bid.quantity > old.quantity or (
+                bid.quantity == old.quantity and bid.face > old.face
+            )
 
         # Regular → Ases: mínimo ceil(old_quantity / 2)
         if old.face != 1 and bid.face == 1:

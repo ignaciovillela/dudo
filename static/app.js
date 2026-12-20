@@ -4058,7 +4058,7 @@ function renderRevealCount(msg) {
   for (const dice of Object.values(msg.all_dice || {})) {
     for (const d of dice || []) {
       if (d === bid.face) natural++;
-      else if (d === 1 && bid.face !== 1) aces++;
+      else if (d === 1 && bid.face !== 1 && !S.obligado) aces++;
     }
   }
   const main = document.createElement('div');
@@ -4077,7 +4077,7 @@ function renderRevealCount(msg) {
   const sub = document.createElement('div');
   sub.className = 'rc-sub';
   const parts = [`se apostaron ${bid.quantity}`];
-  if (bid.face !== 1) {
+  if (bid.face !== 1 && !S.obligado) {
     parts.push(`${natural} ${faceName(bid.face, natural !== 1)} + ${aces} ${faceName(1, aces !== 1)}`);
   }
   sub.textContent = parts.join(' · ');
@@ -4782,7 +4782,8 @@ function updateControls() {
   const ghostDiceOk   = S.totalDice > Math.floor(S.initialTotalDice * 0.2);
   const canGhost      = amEliminated && playing && !S.isSpectator
     && S.rules?.allow_gavilan && S.rules?.allow_ghost_gavilan
-    && S.ghostCooldown === 0 && ghostDiceOk;
+    && S.ghostCooldown === 0 && ghostDiceOk
+    && S.obligado?.mode !== 'indio';
   const canGhostWithAction = canGhost && (
     (hasActivePaso && !myOwnPaso) ||
     (!hasActivePaso && hasBid && !myOwnBid)
@@ -4909,6 +4910,7 @@ function confirmKickPlayer() {
 function minQtyForFace(face) {
   if (!S.currentBid) return 1;
   const { quantity: q, face: f } = S.currentBid;
+  if (S.obligado) return face > f ? q : q + 1;          // Obligado: sin comodines, el as vale 1
   if (f !== 1 && face === 1) return Math.ceil(q / 2);   // Regular → Ases
   if (f === 1 && face !== 1) return q * 2 + 1;           // Ases → Regular
   // Misma categoría
@@ -4961,7 +4963,8 @@ function resetBidInputs() {
 function bidProbability(qty, face, totalDice, myDice) {
   if (!myDice || myDice.length === 0 || totalDice <= 0) return null;
   // Dados propios que cuentan para esta cara
-  const myCount = myDice.filter(d => d === face || (face !== 1 && d === 1)).length;
+  const wild    = !S.obligado;
+  const myCount = myDice.filter(d => d === face || (wild && face !== 1 && d === 1)).length;
   const unknown = totalDice - myDice.length;
   const need    = Math.max(0, qty - myCount);
 
@@ -4971,7 +4974,7 @@ function bidProbability(qty, face, totalDice, myDice) {
   if (need > unknown) return 0.0;
 
   // p por dado desconocido: ases=1/3 (1 cara), regular=2/6=1/3 (cara+ases)
-  const p = face === 1 ? 1/6 : 2/6;
+  const p = (face === 1 || !wild) ? 1/6 : 2/6;
 
   // P(X >= need) = 1 - P(X <= need-1), X~Binomial(unknown, p)
   // Calcular P(X <= need-1) sumando pmf

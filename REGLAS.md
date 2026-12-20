@@ -218,7 +218,8 @@ La primera vez que un jugador queda con un dado, **obliga**: la ronda siguiente 
   - **Nadie ve**: nadie ve sus dados. El que obliga puede elegir ver el suyo.
   - **Póker indio**: cada jugador ve los dados de los demás, pero no los suyos.
 - **La pinta no se puede cambiar**, salvo un jugador con un solo dado. La primera apuesta de la ronda la fija.
-- Los jugadores eliminados no ven dados durante el obligado.
+- **Los ases no son comodines**: valen por 1, como la pinta más baja. Pasar a ases cuesta uno más que la apuesta actual (de 5 quinas a 6 ases), y de ases se sube como a cualquier pinta. Como cambia la pinta, solo lo puede hacer un jugador con un dado.
+- Los jugadores eliminados no ven dados durante el obligado, y en póker indio no pueden hacer gavilán fantasma.
 - Las modalidades se habilitan o deshabilitan en el lobby. Si no hay ninguna habilitada, no hay obligado.
 - Si el que obliga se desconecta o se le acaba el tiempo de turno, se juega la primera modalidad habilitada.
 

@@ -49,6 +49,40 @@ def test_face_change_free_outside_obligado():
     assert game.is_valid_bid(bid(2, 5, "b"))
 
 
+def test_aces_are_not_wild_in_obligado():
+    game = make_game({"a": [1], "b": [5, 1], "c": [5, 3, 1]})
+    assert game.count_dice(5) == 5, "fuera del obligado los ases son comodines"
+    obligado.start(game, "a")
+    assert game.count_dice(5) == 2, "en el obligado solo cuentan las quinas"
+    assert game.count_dice(1) == 3
+
+
+def test_aces_rank_as_one_in_obligado():
+    game = make_game({"a": [1], "b": [2, 4], "c": [5, 6, 1]})
+    obligado.start(game, "a")
+    game.current_bid = bid(5, 5, "b")
+    assert not game.is_valid_bid(bid(3, 1, "a")), "sin la regla de la mitad"
+    assert not game.is_valid_bid(bid(5, 1, "a")), "el as vale 1, la pinta más baja"
+    assert game.is_valid_bid(bid(6, 1, "a")), "de 5 quinas a 6 ases"
+    game.current_bid = bid(6, 1, "a")
+    assert game.is_valid_bid(bid(6, 2, "a")), "de ases se sube como cualquier pinta"
+    assert not game.is_valid_bid(bid(13, 2, "c")), "con más de un dado no se cambia la pinta"
+
+
+def test_no_ghost_gavilan_in_indio_round():
+    game = make_game({"a": [3], "b": [2, 4], "c": [5, 6, 1], "z": []})
+    game.rules = RuleConfig.from_payload({"allow_gavilan": True, "allow_ghost_gavilan": True})
+    game.initial_total_dice = 6
+    assert game.can_ghost_gavilan("z")
+    obligado.start(game, "a")
+    obligado.choose(game, "a", "ciego")
+    assert game.can_ghost_gavilan("z"), "en ciego el fantasma sigue participando"
+    game.obligado = None
+    obligado.start(game, "b")
+    obligado.choose(game, "b", "indio")
+    assert not game.can_ghost_gavilan("z"), "en póker indio el fantasma no participa"
+
+
 def test_visibility_ciego():
     game = make_game({"a": [3], "b": [2, 4], "z": []})
     obligado.start(game, "a")
