@@ -8,7 +8,7 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ## [Unreleased]
 
 ### Added
-- **Obligado**: la primera vez que cada jugador queda con un dado, obliga y elige la modalidad de esa ronda: *Nadie ve* (el que obliga puede elegir ver su dado) o *Póker indio* (cada uno ve los dados de los demás, no los suyos). Durante la ronda la pinta no se puede cambiar, salvo un jugador con un dado, y los ases no son comodines (valen por 1). En póker indio no hay gavilán fantasma. Los bots juegan el obligado con lo que su modalidad les deja ver, sin comodines, y cuando obligan eligen la modalidad al azar con más peso en la que más ventaja les da. Las modalidades se habilitan o deshabilitan en las reglas de la sala (`obligado_modes`); sin ninguna, no hay obligado. Lógica en `game/obligado.py`.
+- **Obligado**: la primera vez que cada jugador queda con un dado, obliga y elige la modalidad de esa ronda: *Nadie ve* (el que obliga puede elegir ver su dado) o *Póker indio* (cada uno ve los dados de los demás, no los suyos). Durante la ronda la pinta no se puede cambiar, salvo un jugador con un dado, y los ases no son comodines (valen por 1). En póker indio no hay gavilán fantasma. Los bots juegan el obligado con lo que su modalidad les deja ver, sin comodines, dudan cuando subir les deja una apuesta peor que la actual, y cuando obligan eligen la modalidad al azar entre las habilitadas. Las modalidades se habilitan o deshabilitan en las reglas de la sala (`obligado_modes`); sin ninguna, no hay obligado. Lógica en `game/obligado.py`.
 
 ## [0.4.0] - 2026-11-02
 

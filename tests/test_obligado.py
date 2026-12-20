@@ -153,20 +153,33 @@ def test_bot_counts_without_wild_aces_in_obligado():
     assert strategy._strong_faces([1, 1, 5], wild=False)[0] == 1
 
 
-def test_bot_obligado_choice_varies_and_favors_advantage():
+def test_bot_doubts_instead_of_a_worse_raise_in_obligado():
+    game = make_game({"a": [5], "b": [5, 3, 6]})
+    obligado.start(game, "a")
+    obligado.choose(game, "a", "ciego", see_own=True)
+    game.current_bid = bid(2, 5, "b")
+    game.set_current_player("a")
+    strategy = bot_engine._REGISTRY["hard"]
+    view = bot_engine._view_for(game, "a")
+    raise_decision = {"action": "bid", "quantity": 3, "face": 5}
+    assert bot_engine._obligado_prefer_dudo(view, "a", strategy, raise_decision) == {"action": "dudo"}
+    game.obligado = None
+    assert bot_engine._obligado_prefer_dudo(game, "a", strategy, raise_decision) == raise_decision, \
+        "fuera del obligado no cambia nada"
+
+
+def test_bot_obligado_choice_varies():
     game = make_game({"a": [3], "b": [2, 4, 5, 6, 1]})
     obligado.start(game, "a")
     picks = [bot_engine.choose_obligado_mode(game, "a") for _ in range(400)]
     indio = sum(1 for mode, _ in picks if mode == "indio")
-    assert 200 < indio < 400, "con un rival de muchos dados prefiere póker indio, sin elegir siempre lo mismo"
+    assert 120 < indio < 280, "no elige siempre la misma modalidad"
     assert all(see_own for mode, see_own in picks if mode == "ciego"), "en ciego mira su dado"
-
-    game.players["b"].dice, game.players["b"].dice_count = [4], 1
-    picks = [bot_engine.choose_obligado_mode(game, "a")[0] for _ in range(400)]
-    assert picks.count("ciego") > 250, "si todos tienen un dado, póker indio no le da ventaja"
 
     game.rules = RuleConfig.from_payload({"obligado_modes": ["indio"]})
     assert bot_engine.choose_obligado_mode(game, "a") == ("indio", False)
+    game.rules = RuleConfig.from_payload({"obligado_modes": ["ciego"]})
+    assert bot_engine.choose_obligado_mode(game, "a") == ("ciego", True)
 
 
 # ---------------------------------------------------------------- flujo en el manager

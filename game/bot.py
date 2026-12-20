@@ -2420,7 +2420,30 @@ def decide(game: "Game", bot_id: str) -> dict:
         return {"action": "bid", "quantity": 1, "face": 2}
 
     strategy = _REGISTRY.get(player.bot_difficulty, _REGISTRY["medium"])
-    return strategy.decide(_view_for(game, bot_id), bot_id)
+    view = _view_for(game, bot_id)
+    decision = strategy.decide(view, bot_id)
+    return _obligado_prefer_dudo(view, bot_id, strategy, decision)
+
+
+def _obligado_prefer_dudo(game: "Game", bot_id: str, strategy: BotStrategy, decision: dict) -> dict:
+    """
+    En el obligado casi nadie puede cambiar la pinta, así que subir suele
+    dejar una apuesta peor que la actual. Si la apuesta elegida tiene menos
+    probabilidad de sostenerse que la de ganar dudando, el bot duda.
+    """
+    from game.models import Bid
+
+    current = game.current_bid
+    if (game.obligado is None or current is None or decision.get("action") != "bid"
+            or game.current_player_id() != bot_id or current.player_id == bot_id):
+        return decision
+    new = Bid(quantity=decision.get("quantity", 1), face=decision.get("face", 2),
+              player_id=bot_id, player_name=game.players[bot_id].name)
+    p_new = strategy.prob_bid_holds_bayesian(game, new, bot_id)
+    p_current = strategy.prob_bid_holds_bayesian(game, current, bot_id)
+    if p_new < 1 - p_current:
+        return {"action": "dudo"}
+    return decision
 
 
 def _view_for(game: "Game", bot_id: str) -> "Game":
@@ -2444,32 +2467,25 @@ def _view_for(game: "Game", bot_id: str) -> "Game":
     return view
 
 
+# Peso de cada modalidad cuando un bot obliga. En partidas de bots de 2 a 4
+# jugadores las dos favorecen al que obliga (pierde el dado en 11-21% de las
+# rondas, contra 25-50% de una ronda normal), así que elige entre ambas por
+# igual para no jugar siempre la misma.
+_OBLIGADO_MODE_WEIGHTS = {"indio": 0.5, "ciego": 0.5}
+
+
 def choose_obligado_mode(game: "Game", bot_id: str) -> tuple[str, bool]:
     """
-    Modalidad que elige un bot cuando obliga, entre las habilitadas.
-
-    Ventaja de cada una para el que obliga (que tiene un dado), medida en
-    dados que conoce de más frente a cada rival, sobre el total de la mesa:
-      - ciego (viendo su dado): él conoce 1 dado y los demás ninguno.
-      - póker indio: él conoce todos menos el suyo y cada rival todos menos
-        los propios, así que gana tanto como dados tenga cada rival, menos 1.
-    Elige al azar con peso proporcional a esa ventaja más un piso, para no
-    elegir siempre lo mismo. En ciego siempre mira su dado.
+    Modalidad que elige un bot cuando obliga, entre las habilitadas, al azar
+    según _OBLIGADO_MODE_WEIGHTS. En ciego siempre mira su dado, que es lo que
+    le da ventaja en esa modalidad.
     """
     from game import obligado
 
     modes = obligado.enabled_modes(game)
-    if len(modes) <= 1:
-        mode = modes[0] if modes else None
-        return mode, mode == "ciego"
-    total = max(1, game.total_dice())
-    rivals = [p.dice_count for pid, p in game.players.items()
-              if pid != bot_id and p.connected and p.dice_count > 0]
-    advantage = {
-        "ciego": 1 / total,
-        "indio": (sum(n - 1 for n in rivals) / len(rivals) / total) if rivals else 0.0,
-    }
-    weights = [advantage[m] + 0.1 for m in modes]
+    if not modes:
+        return None, False
+    weights = [_OBLIGADO_MODE_WEIGHTS.get(m, 0.5) for m in modes]
     mode = random.choices(modes, weights=weights)[0]
     return mode, mode == "ciego"
 
