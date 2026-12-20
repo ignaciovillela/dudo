@@ -5771,8 +5771,10 @@ function positionPlayers() {
   // En modo espectador se estira un poco la elipse y se baja el centro
   const cx = W * 0.50;
   const cy = H * (0.47 + (S.isSpectator ? 0.03 : 0));
-  const rx = W * (isPortraitMobile ? 0.38 : 0.42);
-  const ry = H * (isPortraitMobile ? 0.30 : 0.32) * (S.isSpectator ? 1.15 : 1);
+  // Con la mesa 3D las cartas se corren hacia el borde para no tapar cachos ni dados.
+  const out3d = window.Table3D?.isActive() ? 1.1 : 1;
+  const rx = W * (isPortraitMobile ? 0.38 : 0.42) * out3d;
+  const ry = H * (isPortraitMobile ? 0.30 : 0.32) * (S.isSpectator ? 1.15 : 1) * out3d;
 
   const cards = Array.from(table.querySelectorAll('.player-card[data-pid]'));
   const N = cards.length;
@@ -5871,6 +5873,8 @@ function syncTable3D(opts) {
       pid,
       x: parseFloat(card.style.left) || 0,
       y: parseFloat(card.style.top) || 0,
+      w: card.offsetWidth,
+      h: card.offsetHeight,
       diceCount: p.dice_count || 0,
       lost: Math.max(0, 5 - (p.dice_count || 0)),
       revealed: S.phase === 'reveal' ? (S.revealDice[pid] || null) : null,
@@ -5893,8 +5897,15 @@ function updateTable3DButton() {
   const divider = btn.nextElementSibling;
   if (divider?.classList.contains('stat-divider')) divider.style.display = btn.style.display;
   const on = window.Table3D.enabled && window.Table3D.supported;
-  document.getElementById('table3d-label').textContent = on ? '3D' : '2D';
+  // El botón dice a qué vista cambia.
+  document.getElementById('table3d-label').textContent = on ? '2D' : '3D';
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const quick = document.getElementById('btn-table-view');
+  if (quick) {
+    quick.style.display = window.Table3D.supported ? '' : 'none';
+    document.getElementById('table-view-label').textContent = on ? 'Ver 2D' : 'Ver 3D';
+    quick.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
 }
 
 function toggleTable3D() {
@@ -5906,6 +5917,7 @@ function toggleTable3D() {
 if (window.Table3D) {
   window.Table3D.onChange = (active) => {
     document.querySelector('.game-table')?.classList.toggle('table-3d', active);
+    document.body.classList.toggle('table-3d-on', active);
     updateTable3DButton();
     if (S.phase === 'playing' || S.phase === 'reveal') {
       positionPlayers();

@@ -339,6 +339,11 @@
     <!-- ── Table ── -->
     <div class="game-table">
 
+      <!-- Cambio rápido entre mesa 3D y 2D -->
+      <button id="btn-table-view" class="table-view-toggle" type="button" onclick="toggleTable3D()" title="Cambiar entre la mesa 3D y la 2D" aria-pressed="true" style="display:none">
+        <i class="fa-solid fa-cube" aria-hidden="true"></i> <span id="table-view-label">Ver 2D</span>
+      </button>
+
       <!-- Other players (top) -->
       <div id="other-players" class="other-players"></div>
 
@@ -461,8 +466,8 @@
         </div>
         <div class="stat-divider"></div>
         <button id="btn-table3d" class="stat stat-help" type="button" onclick="toggleTable3D()" title="Cambiar entre la mesa 3D y la 2D" aria-pressed="true" style="display:none">
-          <span class="stat-lbl"><i class="fa-solid fa-cube" aria-hidden="true"></i> Mesa</span>
-          <span id="table3d-label" class="stat-val">3D</span>
+          <span class="stat-lbl"><i class="fa-solid fa-cube" aria-hidden="true"></i> Ver mesa</span>
+          <span id="table3d-label" class="stat-val">2D</span>
         </button>
         <div class="stat-divider"></div>
         <button class="stat stat-help" type="button" onclick="openTutorial()" title="Repasar las reglas sin salir de la partida">

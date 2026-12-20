@@ -9,11 +9,11 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 
 ### Added
 - **Mesa 3D** (`static/table3d.js`, Three.js): paño y borde de madera en 3D, un cacho de cuero sobre los dados de cada rival que se levanta en el reveal (los dados que calzan con la apuesta brillan en dorado) y tus dados en 3D que caen rodando al empezar cada ronda. La mesa 3D ocupa el mismo óvalo que la 2D, así que cartas, apuesta y controles quedan donde estaban. Las reglas y la lógica no cambian.
-- Botón **Mesa 3D/2D** en la barra de stats de la partida; la preferencia se guarda en el navegador.
+- Botón **Ver 2D / Ver 3D** en la esquina de la mesa y en la barra de stats de la partida; la preferencia se guarda en el navegador.
 - `npm run build:three` genera `static/vendor/three-dudo.min.js`, un subset minificado de Three.js (~140 KB con gzip) que se carga solo al entrar a la partida.
 
 ### Changed
-- Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Sin WebGL, o si Three.js no carga, todo se ve como antes.
+- Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
 ## [0.4.0] - 2026-11-02
 

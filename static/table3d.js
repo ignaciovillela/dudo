@@ -302,6 +302,11 @@
       return this.raycaster.ray.intersectPlane(this.ground, p) ? p : null;
     }
 
+    groundToScreen(v) {
+      const p = v.clone().project(this.camera);
+      return [(p.x + 1) / 2 * this.W, (1 - p.y) / 2 * this.H];
+    }
+
     resize() {
       if (this.lost) return;
       const W = this.host.clientWidth;
@@ -472,8 +477,18 @@
       const face = snap.phase === 'reveal' ? snap.matchFace : null;
       this.matchFace = face;
 
-      // Rivales: cacho en el ángulo de su carta, a ~60% del radio de la mesa.
+      // Rivales: cacho en el ángulo de su carta, a ~60% del radio de la mesa,
+      // o más adentro si alguna carta (DOM) taparía el cacho o los perdidos.
       const alive = new Set();
+      const rects = snap.seats.filter((x) => x.w && x.h).map((x) => ({
+        x0: x.x - x.w / 2 - 6, x1: x.x + x.w / 2 + 6, y0: x.y - x.h / 2 - 6, y1: x.y + x.h / 2 + 6,
+      }));
+      const probe = new this.T.Vector3();
+      const covered = (x, y, z) => {
+        probe.set(x, y, z);
+        const [sx, sy] = this.groundToScreen(probe);
+        return rects.some((c) => sx > c.x0 && sx < c.x1 && sy > c.y0 && sy < c.y1);
+      };
       snap.seats.forEach((seat, idx) => {
         const hasCup = seat.diceCount > 0 || !!seat.revealed?.length;
         const lostCount = Math.max(0, Math.min(5, seat.lost || 0));
@@ -487,11 +502,30 @@
         let uz = p ? (p.z - L.cz) / L.rz : -1;
         const len = Math.hypot(ux, uz) || 1;
         ux /= len; uz /= len;
-        const k = snap.isSpectator ? 0.62 : 0.6;
+        const r = L.oppDie * 1.6;
+        const lostCountN = lostCount;
+        let tx = -uz, tz = ux;
+        if (tz < 0 || (tz === 0 && tx < 0)) { tx = -tx; tz = -tz; }
+        const side = r + L.oppDie * (lostCountN > 2 ? 1.9 : 1.4);
+        let k = snap.isSpectator ? 0.62 : 0.6;
+        for (; k > 0.37; k -= 0.02) {
+          const gx = ux * L.rx * k, gz = L.cz + uz * L.rz * k;
+          const pts = [
+            [gx + ux * r * 1.05, 0, gz + uz * r * 1.05],
+            [gx + ux * r * 0.85, r * 1.45, gz + uz * r * 0.85],
+            [gx, r * 1.45, gz],
+            [gx + tx * r, 0, gz + tz * r],
+            [gx - tx * r, 0, gz - tz * r],
+          ];
+          if (lostCountN) {
+            const lx = gx + tx * side, lz = gz + tz * side, e = L.oppDie * 1.3;
+            pts.push([lx, 0, lz], [lx + tx * e, 0, lz + tz * e], [lx + ux * e, 0, lz + uz * e], [lx - ux * e, 0, lz - uz * e]);
+          }
+          if (!pts.some((q) => covered(q[0], q[1], q[2]))) break;
+        }
         s.group.position.set(ux * L.rx * k, 0, L.cz + uz * L.rz * k);
         s.out = { x: ux, z: uz };
 
-        const r = L.oppDie * 1.6;
         s.cupPivot.scale.setScalar(r);
         s.shadow.scale.setScalar(r * 2.6);
         s.cupPivot.visible = s.shadow.visible = hasCup;
@@ -499,9 +533,6 @@
         // Los perdidos van al costado del cacho (hacia el frente de la mesa),
         // porque el cacho se levanta hacia afuera y el centro es de la apuesta.
         this._setLostDice(s, lostCount, L.oppDie);
-        let tx = -uz, tz = ux;
-        if (tz < 0 || (tz === 0 && tx < 0)) { tx = -tx; tz = -tz; }
-        const side = r + L.oppDie * (lostCount > 2 ? 1.9 : 1.4);
         s.lostGroup.position.set(tx * side, 0, tz * side);
 
         const values = seat.revealed?.length ? seat.revealed : Array(seat.diceCount).fill(0);
