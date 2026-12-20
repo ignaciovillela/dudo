@@ -415,7 +415,7 @@ class GameManager:
             return
 
         # ── Sala pausada: los bots no actúan ──
-        if room_id in self.paused_rooms and msg_type in {"bid", "dudo", "calzo", "paso", "direction", "ready", "start", "select_bid"}:
+        if room_id in self.paused_rooms and msg_type in {"bid", "dudo", "calzo", "paso", "direction", "ready", "start", "select_bid", "obligado_mode"}:
             player = game.players.get(player_id)
             if player and player.is_bot:
                 return
@@ -601,10 +601,7 @@ class GameManager:
                     "players": reconnect_players,
                     "has_passed": reconnect_id in game.passed_players,
                 })
-                if obligado.is_choosing(game):
-                    await self._send(room_id, reconnect_id, self._obligado_choose_payload(game))
-                else:
-                    await self._announce_turn(room_id, game)
+                await self._announce_turn(room_id, game)
             await self._persist_room_state(room_id)
             return
 
@@ -1602,12 +1599,13 @@ class GameManager:
                 if (not current or current.round_number != round_number
                         or not obligado.is_choosing(current) or current.obligado.player_id != pid):
                     return
+                if bot and room_id in self.paused_rooms:
+                    return  # al reanudar, _announce_turn vuelve a pedir la modalidad
                 # Soltar la referencia para que _finish_obligado_choice no cancele esta tarea
                 if self.turn_timeout_tasks.get(room_id) is asyncio.current_task():
                     self.turn_timeout_tasks.pop(room_id, None)
                 if bot:
-                    mode = random.choice(obligado.enabled_modes(current))
-                    see_own = True
+                    mode, see_own = bot_engine.choose_obligado_mode(current, pid)
                 else:
                     mode, see_own = obligado.default_mode(current), False
                 await self._finish_obligado_choice(room_id, current, mode, see_own)
@@ -2115,6 +2113,11 @@ class GameManager:
             await self._send_debug_full_state(room_id, aid)
 
     async def _announce_turn(self, room_id: str, game: Game):
+        # Mientras el que obliga elige la modalidad no hay turno: se le vuelve a
+        # pedir (y se reprograma su elección automática) para que nada se trabe.
+        if obligado.is_choosing(game):
+            await self._ask_obligado_mode(room_id, game)
+            return
         self.turn_started_at[room_id] = time.monotonic()
         await self._broadcast(room_id, self._turn_payload(game))
         self._schedule_turn_timeout(room_id, game)
@@ -2611,6 +2614,8 @@ class GameManager:
     async def _run_bot_action(self, room_id: str, game: Game, bot_id: str):
         if room_id in self.paused_rooms:
             return  # sala pausada, el bot no actúa
+        if obligado.is_choosing(game):
+            return  # nadie actúa hasta que el que obliga elija la modalidad
         # Cambio de sentido: solo si el bot es round_first_player y no hay acción aún
         if (game.round_first_player == bot_id
                 and game.current_bid is None

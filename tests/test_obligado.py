@@ -118,18 +118,55 @@ def test_choose_validations():
     assert obligado.choose(game, "a", "indio"), "ya elegida"
 
 
-def test_bot_does_not_use_hidden_dice():
-    game = make_game({"a": [3], "b": [2, 4]})
+def test_bot_sees_only_what_the_mode_allows():
+    game = make_game({"a": [3], "b": [2, 4], "c": [6, 6, 5]})
     game.players["b"].is_bot = True
     obligado.start(game, "a")
     obligado.choose(game, "a", "indio")
     view = bot_engine._view_for(game, "b")
-    assert view.players["b"].dice == []
+    assert sorted(view.players["b"].dice) == [3, 5, 6, 6], "en póker indio conoce los ajenos, no los suyos"
+    assert view.players["b"].dice_count == 2
     assert game.players["b"].dice == [2, 4], "el juego real no se toca"
     for difficulty in ("easy", "medium", "hard", "very_hard", "expert"):
         game.players["b"].bot_difficulty = difficulty
+        game.set_current_player("b")
         decision = bot_engine.decide(game, "b")
-        assert decision.get("action") in {"bid", "paso", "dudo", "calzo"}
+        assert decision.get("action") in {"bid", "dudo", "calzo"}, "sin ver sus dados no pasa"
+
+    game.obligado = None
+    obligado.start(game, "c")
+    obligado.choose(game, "c", "ciego", see_own=True)
+    assert bot_engine._view_for(game, "b").players["b"].dice == [], "en ciego no ve nada"
+    game.players["c"].is_bot = True
+    assert bot_engine._view_for(game, "c").players["c"].dice == [6, 6, 5]
+
+
+def test_bot_counts_without_wild_aces_in_obligado():
+    game = make_game({"a": [1], "b": [5, 1, 1, 1, 1]})
+    strategy = bot_engine._REGISTRY["hard"]
+    assert strategy.own_matching(game, "b", 5) == 5
+    assert strategy.prob_bid_holds_bayesian(game, bid(5, 5, "a"), "b") == 1.0
+    obligado.start(game, "a")
+    obligado.choose(game, "a", "ciego", see_own=True)
+    assert strategy.own_matching(game, "b", 5) == 1, "los ases no cuentan como quinas"
+    assert strategy.prob_bid_holds_bayesian(game, bid(5, 5, "a"), "b") == 0.0
+    assert strategy._strong_faces([1, 1, 5], wild=False)[0] == 1
+
+
+def test_bot_obligado_choice_varies_and_favors_advantage():
+    game = make_game({"a": [3], "b": [2, 4, 5, 6, 1]})
+    obligado.start(game, "a")
+    picks = [bot_engine.choose_obligado_mode(game, "a") for _ in range(400)]
+    indio = sum(1 for mode, _ in picks if mode == "indio")
+    assert 200 < indio < 400, "con un rival de muchos dados prefiere póker indio, sin elegir siempre lo mismo"
+    assert all(see_own for mode, see_own in picks if mode == "ciego"), "en ciego mira su dado"
+
+    game.players["b"].dice, game.players["b"].dice_count = [4], 1
+    picks = [bot_engine.choose_obligado_mode(game, "a")[0] for _ in range(400)]
+    assert picks.count("ciego") > 250, "si todos tienen un dado, póker indio no le da ventaja"
+
+    game.rules = RuleConfig.from_payload({"obligado_modes": ["indio"]})
+    assert bot_engine.choose_obligado_mode(game, "a") == ("indio", False)
 
 
 # ---------------------------------------------------------------- flujo en el manager
@@ -216,3 +253,26 @@ def test_bot_obligador_chooses_by_itself(manager, fast, monkeypatch):
 
     run(scenario())
     assert game.obligado.mode in {"ciego", "indio"}
+
+
+def test_bot_obligador_does_not_get_stuck(manager, fast, monkeypatch):
+    monkeypatch.setattr("game.manager.random.uniform", lambda a, b: 0)
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5], "c": [6, 1]}, current="a")
+    game.players["a"].is_bot = True
+
+    async def scenario():
+        import asyncio
+        manager.paused_rooms.add("test")
+        await manager._apply_loss("test", game, "a")
+        await asyncio.sleep(0.05)
+        assert game.obligado.mode is None, "con la sala pausada el bot espera"
+        manager.paused_rooms.discard("test")
+        # Como al reanudar la sala o reconectarse alguien tras reiniciar el servidor:
+        # la elección pendiente se perdió y se vuelve a anunciar el turno.
+        manager._cancel_turn_timeout("test")
+        await manager._announce_turn("test", game)
+        await asyncio.sleep(0.05)
+
+    run(scenario())
+    assert game.obligado.mode in {"ciego", "indio"}
+    assert ws["b"].of_type("turn"), "la ronda sigue"
