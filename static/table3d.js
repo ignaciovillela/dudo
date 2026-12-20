@@ -67,9 +67,12 @@
   }
 
   // ── Texturas pintadas en canvas (sin descargas) ──────────────────────────
-  function makeCanvas(size) {
+  // Las texturas se pintan en coordenadas lógicas y se escalan a TEX_SCALE
+  // para que se vean nítidas de cerca y en pantallas densas.
+  const TEX_SCALE = 2;
+  function makeCanvas(size, scale = 1) {
     const c = document.createElement('canvas');
-    c.width = c.height = size;
+    c.width = c.height = size * scale;
     return c;
   }
 
@@ -85,8 +88,9 @@
 
   function paintDieFace(value, match) {
     const S = 128;
-    const c = makeCanvas(S);
+    const c = makeCanvas(S, TEX_SCALE);
     const ctx = c.getContext('2d');
+    ctx.scale(TEX_SCALE, TEX_SCALE);
     // Borde más oscuro: simula el canto redondeado del dado.
     ctx.fillStyle = '#cfc6b6';
     ctx.fillRect(0, 0, S, S);
@@ -104,7 +108,7 @@
       const y = 30 + row * step;
       if (match) {
         ctx.shadowColor = 'rgba(232,184,109,0.9)';
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = 10 * TEX_SCALE;
         ctx.fillStyle = '#d99a2b';
       } else {
         ctx.shadowColor = 'transparent';
@@ -119,7 +123,7 @@
   }
 
   function paintFelt() {
-    const S = 512;
+    const S = 1024;
     const c = makeCanvas(S);
     const ctx = c.getContext('2d');
     const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
@@ -143,8 +147,9 @@
   function paintLeather() {
     const W = 256, H = 128;
     const c = document.createElement('canvas');
-    c.width = W; c.height = H;
+    c.width = W * TEX_SCALE; c.height = H * TEX_SCALE;
     const ctx = c.getContext('2d');
+    ctx.scale(TEX_SCALE, TEX_SCALE);
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#7a4a26');
     g.addColorStop(1, '#4d2b15');
@@ -152,7 +157,7 @@
     ctx.fillRect(0, 0, W, H);
     for (let i = 0; i < 900; i++) {
       ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.12})`;
-      ctx.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+      ctx.fillRect(Math.random() * W, Math.random() * H, 1.5, 1.5);
     }
     // Costuras (v de la LatheGeometry va de la boca a la base del cacho).
     ctx.strokeStyle = 'rgba(232,184,109,0.75)';
@@ -200,12 +205,12 @@
       const H = Math.max(1, host.clientHeight);
       const dpr = window.devicePixelRatio || 1;
       const renderer = new THREE.WebGLRenderer({
-        antialias: dpr < 1.5,
+        antialias: true,
         alpha: true,
         powerPreference: 'low-power',
       });
       renderer.setClearColor(0x000000, 0);
-      renderer.setPixelRatio(Math.min(dpr, W < 768 ? 1.5 : 2));
+      renderer.setPixelRatio(Math.min(dpr, 2));
       renderer.setSize(W, H, false);
       renderer.domElement.className = 'table3d-canvas';
       renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -246,10 +251,10 @@
       const tex = (canvas) => {
         const t = new T.CanvasTexture(canvas);
         t.colorSpace = T.SRGBColorSpace;
-        t.anisotropy = 2;
+        t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
         return t;
       };
-      const faceMats = (match) => {
+      const faceMats = (match, lost) => {
         const byValue = {};
         for (let v = 1; v <= 6; v++) {
           byValue[v] = new T.MeshPhongMaterial({
@@ -257,6 +262,7 @@
             shininess: 40,
             specular: 0x333333,
             emissive: match ? 0x2a1c00 : 0x000000,
+            color: lost ? 0x8a8478 : 0xffffff,
           });
         }
         return FACE_VALUES.map((v) => byValue[v]);
@@ -264,6 +270,7 @@
       this.mats = {
         die: faceMats(false),
         dieMatch: faceMats(true),
+        dieLost: faceMats(false, true),
         felt: new T.MeshLambertMaterial({ map: tex(paintFelt()) }),
         wood: new T.MeshPhongMaterial({ color: 0x3d2413, shininess: 30, specular: 0x221100 }),
         gold: new T.MeshPhongMaterial({ color: 0xe8b86d, shininess: 60, specular: 0x665533 }),
@@ -282,7 +289,7 @@
           new T.Vector2(0.84, 1.32),
           new T.Vector2(0.7, 1.42),
           new T.Vector2(0.0, 1.45),
-        ], 28),
+        ], 48),
       };
     }
 
@@ -411,9 +418,30 @@
       const shadow = new T.Mesh(this.geo.blob, this.mats.blob);
       shadow.position.y = 0.003;
       const diceGroup = new T.Group();
-      group.add(shadow, diceGroup, cupPivot);
+      const lostGroup = new T.Group();
+      group.add(shadow, diceGroup, cupPivot, lostGroup);
       this.scene.add(group);
-      return { group, cupPivot, cup, shadow, diceGroup, dice: [], lifted: false, diceKey: '', liftT: 0 };
+      return { group, cupPivot, cup, shadow, diceGroup, lostGroup, dice: [], lost: [], lifted: false, diceKey: '', liftT: 0 };
+    }
+
+    // Dados perdidos: apagados, sueltos sobre el paño fuera del cacho.
+    _setLostDice(holder, count, size) {
+      if (holder.lost.length !== count) {
+        for (const d of holder.lost) holder.lostGroup.remove(d);
+        holder.lost = Array.from({ length: count }, (_, i) => {
+          const d = this._makeDie(1 + ((i * 3 + 2) % 6), size);
+          d.userData.mesh.material = this.mats.dieLost;
+          holder.lostGroup.add(d);
+          return d;
+        });
+      }
+      const offs = this._clusterOffsets(count);
+      holder.lost.forEach((d, i) => {
+        d.userData.mesh.scale.setScalar(size);
+        d.userData.mesh.position.y = size / 2;
+        d.userData.shadow.scale.setScalar(size * 1.7);
+        d.position.set(offs[i][0] * size, 0, offs[i][1] * size);
+      });
     }
 
     // Posiciones de n dados bajo un cacho, en unidades de "dado".
@@ -447,7 +475,9 @@
       // Rivales: cacho en el ángulo de su carta, a ~60% del radio de la mesa.
       const alive = new Set();
       snap.seats.forEach((seat, idx) => {
-        if (!(seat.diceCount > 0) && !seat.revealed?.length) return;
+        const hasCup = seat.diceCount > 0 || !!seat.revealed?.length;
+        const lostCount = Math.max(0, Math.min(5, seat.lost || 0));
+        if (!hasCup && !lostCount) return;
         alive.add(seat.pid);
         let s = this.seats.get(seat.pid);
         if (!s) { s = this._makeSeat(); this.seats.set(seat.pid, s); }
@@ -464,6 +494,15 @@
         const r = L.oppDie * 1.6;
         s.cupPivot.scale.setScalar(r);
         s.shadow.scale.setScalar(r * 2.6);
+        s.cupPivot.visible = s.shadow.visible = hasCup;
+
+        // Los perdidos van al costado del cacho (hacia el frente de la mesa),
+        // porque el cacho se levanta hacia afuera y el centro es de la apuesta.
+        this._setLostDice(s, lostCount, L.oppDie);
+        let tx = -uz, tz = ux;
+        if (tz < 0 || (tz === 0 && tx < 0)) { tx = -tx; tz = -tz; }
+        const side = r + L.oppDie * (lostCount > 2 ? 1.9 : 1.4);
+        s.lostGroup.position.set(tx * side, 0, tz * side);
 
         const values = seat.revealed?.length ? seat.revealed : Array(seat.diceCount).fill(0);
         const key = values.join(',');
@@ -524,6 +563,16 @@
         if (opts.rollMine && !instant) this._rollMyDice();
       }
       for (const d of this.myDice) this._setDieMatch(d, face);
+
+      // Mis dados perdidos, a la derecha de mi fila.
+      if (!this.myLost) {
+        this.myLost = { lostGroup: new this.T.Group(), lost: [] };
+        this.myGroup.add(this.myLost.lostGroup);
+      }
+      const myLost = snap.isSpectator ? 0 : Math.max(0, Math.min(5, snap.myLost || 0));
+      this._setLostDice(this.myLost, myLost, L.oppDie);
+      const rowHalf = mine.length ? ((mine.length - 1) / 2) * L.die * 1.32 + L.die / 2 : 0;
+      this.myLost.lostGroup.position.set(mine.length ? rowHalf + L.oppDie * 2.4 : 0, 0, L.myZ);
     }
 
     _placeMyDice() {

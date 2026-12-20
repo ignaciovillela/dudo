@@ -5872,6 +5872,7 @@ function syncTable3D(opts) {
       x: parseFloat(card.style.left) || 0,
       y: parseFloat(card.style.top) || 0,
       diceCount: p.dice_count || 0,
+      lost: Math.max(0, 5 - (p.dice_count || 0)),
       revealed: S.phase === 'reveal' ? (S.revealDice[pid] || null) : null,
     });
   });
@@ -5879,6 +5880,7 @@ function syncTable3D(opts) {
     phase: S.phase,
     isSpectator: S.isSpectator,
     myDice: S.isSpectator ? [] : S.myDice,
+    myLost: S.isSpectator ? 0 : Math.max(0, 5 - (S.players[S.playerId]?.dice_count ?? (S.myDice || []).length)),
     matchFace: S.phase === 'reveal' ? S.revealBidFace : null,
     seats,
   }, opts);

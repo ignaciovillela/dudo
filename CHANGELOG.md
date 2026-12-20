@@ -13,7 +13,7 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 - `npm run build:three` genera `static/vendor/three-dudo.min.js`, un subset minificado de Three.js (~140 KB con gzip) que se carga solo al entrar a la partida.
 
 ### Changed
-- Con la mesa 3D activa, tus dados y los dados perdidos (tuyos y de los rivales) ya no se dibujan en 2D. Sin WebGL, o si Three.js no carga, todo se ve como antes.
+- Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
 ## [0.4.0] - 2026-11-02
 
