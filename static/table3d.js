@@ -52,8 +52,9 @@
     try { localStorage.setItem(PREF_KEY, on ? 'on' : 'off'); } catch { /* sin storage */ }
   }
 
-  function isMatch(value, face) {
-    return face != null && (value === face || (value === 1 && face !== 1));
+  // En el obligado los ases no son comodines (wild = false).
+  function isMatch(value, face, wild = true) {
+    return face != null && value > 0 && (value === face || (wild && value === 1 && face !== 1));
   }
 
   const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
@@ -100,6 +101,16 @@
     ctx.fillStyle = g;
     roundRect(ctx, 5, 5, S - 10, S - 10, 22);
     ctx.fill();
+
+    // Dado que no puedes ver (obligado): signo de pregunta.
+    if (!value) {
+      ctx.fillStyle = '#8a8478';
+      ctx.font = 'bold 72px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', S / 2, S / 2 + 4);
+      return c;
+    }
 
     const step = (S - 2 * 30) / 2;
     const r = value === 1 ? 15 : 11;
@@ -271,6 +282,7 @@
         die: faceMats(false),
         dieMatch: faceMats(true),
         dieLost: faceMats(false, true),
+        dieHidden: Array(6).fill(new T.MeshPhongMaterial({ map: tex(paintDieFace(0, false)), shininess: 40, specular: 0x333333 })),
         felt: new T.MeshLambertMaterial({ map: tex(paintFelt()) }),
         wood: new T.MeshPhongMaterial({ color: 0x3d2413, shininess: 30, specular: 0x221100 }),
         gold: new T.MeshPhongMaterial({ color: 0xe8b86d, shininess: 60, specular: 0x665533 }),
@@ -411,7 +423,9 @@
     }
 
     _setDieMatch(die, face) {
-      die.userData.mesh.material = isMatch(die.userData.value, face) ? this.mats.dieMatch : this.mats.die;
+      const v = die.userData.value;
+      die.userData.mesh.material = !v ? this.mats.dieHidden
+        : isMatch(v, face, this.acesWild) ? this.mats.dieMatch : this.mats.die;
     }
 
     _makeSeat() {
@@ -476,6 +490,7 @@
       const instant = reduceMotion || !!opts.instant;
       const face = snap.phase === 'reveal' ? snap.matchFace : null;
       this.matchFace = face;
+      this.acesWild = snap.acesWild !== false;
 
       // Rivales: cacho en el ángulo de su carta, a ~60% del radio de la mesa,
       // o más adentro si alguna carta (DOM) taparía el cacho o los perdidos.
@@ -556,7 +571,8 @@
         }
         for (const d of s.dice) this._setDieMatch(d, face);
 
-        const lift = snap.phase === 'reveal' && !!seat.revealed?.length;
+        // Se levanta en el reveal, y en el póker indio para mostrar lo que ves.
+        const lift = !!seat.revealed?.length;
         if (lift !== s.lifted) {
           s.lifted = lift;
           this._animateCup(s, lift, instant ? 0 : idx * 70);
