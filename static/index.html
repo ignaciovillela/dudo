@@ -285,6 +285,18 @@
                   <button type="button" class="rule-help" data-tooltip="Permite que jugadores eliminados intenten dudo/calzo fantasma para revivir. Si fallan, nadie se entera y el cooldown aumenta." aria-label="Detalle de Gavilán fantasma"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
                 </span>
               </label>
+              <label class="check-row">
+                <input id="rule-obligado-ciego" type="checkbox" onchange="onHostRulesChanged()" />
+                <span class="rule-line">Obligado: nadie ve
+                  <button type="button" class="rule-help" data-tooltip="La primera vez que un jugador queda con un dado, obliga y puede elegir esta modalidad: nadie ve sus dados; el que obliga puede elegir ver el suyo. La pinta no se cambia, salvo un jugador con un dado." aria-label="Detalle de obligado nadie ve"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
+                </span>
+              </label>
+              <label class="check-row">
+                <input id="rule-obligado-indio" type="checkbox" onchange="onHostRulesChanged()" />
+                <span class="rule-line">Obligado: póker indio
+                  <button type="button" class="rule-help" data-tooltip="La primera vez que un jugador queda con un dado, obliga y puede elegir esta modalidad: cada uno ve los dados de los demás, pero no los suyos. La pinta no se cambia, salvo un jugador con un dado." aria-label="Detalle de obligado póker indio"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
+                </span>
+              </label>
               <label class="check-row timeout-row">
                 <span class="rule-line">Tiempo por turno</span>
                 <div id="rule-turn-timeout" class="timeout-options" role="radiogroup" aria-label="Tiempo por turno">
@@ -562,6 +574,20 @@
       <button class="btn btn-danger" type="button" onclick="confirmKickPlayer()">Expulsar</button>
       <button class="btn btn-sm" type="button" onclick="closeKickConfirm()">Cancelar</button>
     </div>
+  </div>
+</div>
+
+<div id="obligado-modal" class="stats-modal" style="display:none">
+  <div class="stats-box">
+    <h2><i class="fa-solid fa-hand-point-up" aria-hidden="true"></i> ¡Obligas!</h2>
+    <p>Elige cómo se juega esta ronda. La pinta no se puede cambiar, salvo un jugador con un dado.</p>
+    <div class="lobby-actions obligado-options">
+      <button id="obligado-btn-ciego" class="btn btn-gold" type="button" onclick="sendObligadoMode('ciego')">Nadie ve</button>
+      <button id="obligado-btn-indio" class="btn btn-gold" type="button" onclick="sendObligadoMode('indio')">Póker indio</button>
+    </div>
+    <label id="obligado-see-own-row" class="paso-confirm-skip-label">
+      <input id="obligado-see-own" type="checkbox" /> En "Nadie ve", quiero ver mi dado
+    </label>
   </div>
 </div>
 

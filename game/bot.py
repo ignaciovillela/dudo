@@ -13,6 +13,8 @@ Punto de entrada público: decide(game, bot_id) -> dict
 """
 from __future__ import annotations
 
+import copy
+import dataclasses
 import math
 import random
 from abc import ABC, abstractmethod
@@ -22,6 +24,31 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from game.models import Bid, Game
+
+
+# ---------------------------------------------------------------------------
+# Comodines: en el obligado los ases no lo son y valen por 1
+# ---------------------------------------------------------------------------
+
+def _wild(game: "Game") -> bool:
+    return getattr(game, "obligado", None) is None
+
+
+def _matches(game: "Game", dice: list[int], face: int) -> int:
+    """Dados de la lista que cuentan para la cara, con o sin ases comodines."""
+    if face == 1 or not _wild(game):
+        return sum(1 for d in dice if d == face)
+    return sum(1 for d in dice if d == face or d == 1)
+
+
+def _p_match(game: "Game", face: int) -> float:
+    """Probabilidad de que un dado desconocido cuente para la cara."""
+    return 1 / 6 if face == 1 or not _wild(game) else 2 / 6
+
+
+def _faces_by_count(dice: list[int]) -> list[int]:
+    """Caras 1-6 ordenadas por cuántas veces salen, sin comodines."""
+    return sorted(range(1, 7), key=lambda f: (-dice.count(f), -f))
 
 
 # ---------------------------------------------------------------------------
@@ -53,10 +80,7 @@ class BotStrategy(ABC):
         own_dice = game.players[bot_id].dice
         face = bid.face
 
-        if face == 1:
-            own_matching = sum(1 for d in own_dice if d == 1)
-        else:
-            own_matching = sum(1 for d in own_dice if d == face or d == 1)
+        own_matching = _matches(game, own_dice, face)
 
         unknown_dice = game.total_dice() - len(own_dice)
         still_need = bid.quantity - own_matching
@@ -66,15 +90,12 @@ class BotStrategy(ABC):
         if unknown_dice <= 0:
             return 0.0
 
-        p_match = 1 / 6 if face == 1 else 2 / 6
+        p_match = _p_match(game, face)
         return self.prob_at_least(unknown_dice, still_need, p_match)
 
     def own_matching(self, game: "Game", bot_id: str, face: int) -> int:
         """Cuántos dados propios contribuyen a la cara (con comodines)."""
-        dice = game.players[bot_id].dice
-        if face == 1:
-            return sum(1 for d in dice if d == 1)
-        return sum(1 for d in dice if d == face or d == 1)
+        return _matches(game, game.players[bot_id].dice, face)
 
     # -- Generación de candidatos --------------------------------------------
 
@@ -128,6 +149,9 @@ class BotStrategy(ABC):
 
     @staticmethod
     def can_paso(game: "Game", bot_id: str) -> bool:
+        # En el obligado el bot no conoce sus dados (o tiene uno): no pasa
+        if not _wild(game):
+            return False
         return (
             game.current_bid is not None
             and bot_id not in game.passed_players
@@ -395,7 +419,7 @@ class BotStrategy(ABC):
         if game.current_bid.player_id == bot_id:
             return False
         prob = self.prob_bid_holds_bayesian(game, game.current_bid, bot_id)
-        dice_count = len(own_dice)
+        dice_count = game.players[bot_id].dice_count
         if dice_count >= 5:
             # Sin recuperación: solo apuestas casi imposibles, muy raramente
             return prob < 0.08 and random.random() < 0.08
@@ -493,7 +517,7 @@ class EasyBot(BotStrategy):
             return {"action": "paso"}
 
         # -- Apuesta --
-        strong_faces = self._strong_faces(own_dice)
+        strong_faces = self._strong_faces(own_dice, wild=_wild(game))
         candidates = self.candidate_bids(game, bot_id, max_candidates=15, prefer_faces=strong_faces)
 
         if not candidates:
@@ -517,7 +541,7 @@ class EasyBot(BotStrategy):
         return {"action": "bid", "quantity": chosen.quantity, "face": chosen.face}
 
     @staticmethod
-    def _strong_faces(dice: list[int]) -> list[int]:
+    def _strong_faces(dice: list[int], wild: bool = True) -> list[int]:
         """Caras con mayor frecuencia en los dados propios (sin considerar comodines)."""
         if not dice:
             return []
@@ -617,7 +641,7 @@ class MediumBot(BotStrategy):
                     and game.current_bid.quantity >= _min_qty):
                 return {"action": "paso"}
 
-        strong = self._strong_faces(own_dice)
+        strong = self._strong_faces(own_dice, wild=_wild(game))
         candidates = self.candidate_bids(game, bot_id, max_candidates=20, prefer_faces=strong)
 
         if not candidates:
@@ -638,9 +662,11 @@ class MediumBot(BotStrategy):
         return {"action": "bid", "quantity": chosen.quantity, "face": chosen.face}
 
     @staticmethod
-    def _strong_faces(dice: list[int]) -> list[int]:
+    def _strong_faces(dice: list[int], wild: bool = True) -> list[int]:
         if not dice:
             return []
+        if not wild:
+            return _faces_by_count(dice)
         aces = sum(1 for d in dice if d == 1)
         face_counts = {f: sum(1 for d in dice if d == f) + aces for f in range(2, 7)}
         return sorted(face_counts, key=lambda f: -face_counts[f]) + [1]
@@ -710,7 +736,7 @@ class HardBot(BotStrategy):
                     and game.rules.allow_gavilan
                     and game.current_bid.player_id != bot_id):
                 prob = self.prob_bid_holds_bayesian(game, game.current_bid, bot_id)
-                dice_count = len(own_dice)
+                dice_count = game.players[bot_id].dice_count
                 if dice_count >= 5:
                     # Sin recuperación: solo apuestas muy improbables, raramente
                     if prob < self.DUDO_THRESHOLD and random.random() < 0.10:
@@ -757,7 +783,7 @@ class HardBot(BotStrategy):
                     and game.current_bid.quantity >= _min_qty):
                 return {"action": "paso"}
 
-        strong = self._strong_faces(own_dice)
+        strong = self._strong_faces(own_dice, wild=_wild(game))
         candidates = self.candidate_bids(game, bot_id, max_candidates=30, prefer_faces=strong)
 
         if not candidates:
@@ -781,23 +807,21 @@ class HardBot(BotStrategy):
         bid = game.current_bid
         face = bid.face
         unknown_dice = game.total_dice() - len(own_dice)
-        if face == 1:
-            own_m = sum(1 for d in own_dice if d == 1)
-            expected_others = unknown_dice / 6
-        else:
-            own_m = sum(1 for d in own_dice if d == face or d == 1)
-            expected_others = unknown_dice * 2 / 6
+        own_m = _matches(game, own_dice, face)
+        expected_others = unknown_dice * _p_match(game, face)
         expected_total = own_m + expected_others
         return abs(expected_total - bid.quantity) <= self.CALZO_DIFF_MAX and random.random() < self.CALZO_RAND
 
     @staticmethod
-    def _strong_faces(dice: list[int]) -> list[int]:
+    def _strong_faces(dice: list[int], wild: bool = True) -> list[int]:
         """
         Ordena caras 2-6 por conteo efectivo (propios + ases como comodín).
         Los ases van al final ya que son la cara más difícil de apostar.
         """
         if not dice:
             return list(range(2, 7)) + [1]
+        if not wild:
+            return _faces_by_count(dice)
         aces = sum(1 for d in dice if d == 1)
         face_counts = {f: sum(1 for d in dice if d == f) + aces for f in range(2, 7)}
         sorted_faces = sorted(face_counts, key=lambda f: -face_counts[f])
@@ -1144,7 +1168,7 @@ class VeryHardBot(BotStrategy):
         self._sync_round_bids(game, bot_id, mem)
 
         own_dice   = game.players[bot_id].dice
-        dice_count = len(own_dice)
+        dice_count = game.players[bot_id].dice_count
         low_dice   = dice_count <= self.AGGRESSION_LOW_DICE
 
         if game.current_bid is not None:
@@ -1232,14 +1256,10 @@ class VeryHardBot(BotStrategy):
         if total_dice == 0:
             return
 
-        # Construir conteo global de dados por cara (con comodines solo para caras != 1)
-        # Los comodines (1) cuentan para todas las caras excepto cuando la cara bid es 1
-        aces = sum(1 for dice in all_dice.values() for d in dice if d == 1)
+        # Conteo global por cara: ases comodines salvo para la cara 1 y en el obligado
 
         def count_face(face: int) -> int:
-            if face == 1:
-                return sum(1 for dice in all_dice.values() for d in dice if d == 1)
-            return sum(1 for dice in all_dice.values() for d in dice if d == face) + aces
+            return sum(_matches(game, dice, face) for dice in all_dice.values())
 
         for bid in mem.round_bids:
             pid     = getattr(bid, "player_id", None)
@@ -1506,12 +1526,8 @@ class VeryHardBot(BotStrategy):
         bid     = game.current_bid
         face    = bid.face
         unknown = game.total_dice() - len(own_dice)
-        if face == 1:
-            own_m           = sum(1 for d in own_dice if d == 1)
-            expected_others = unknown / 6
-        else:
-            own_m           = sum(1 for d in own_dice if d == face or d == 1)
-            expected_others = unknown * 2 / 6
+        own_m           = _matches(game, own_dice, face)
+        expected_others = unknown * _p_match(game, face)
 
         expected_total = own_m + expected_others
         if expected_total < bid.quantity:
@@ -1523,17 +1539,13 @@ class VeryHardBot(BotStrategy):
         bid     = game.current_bid
         face    = bid.face
         unknown = game.total_dice() - len(own_dice)
-        if face == 1:
-            own_m           = sum(1 for d in own_dice if d == 1)
-            expected_others = unknown / 6
-        else:
-            own_m           = sum(1 for d in own_dice if d == face or d == 1)
-            expected_others = unknown * 2 / 6
+        own_m           = _matches(game, own_dice, face)
+        expected_others = unknown * _p_match(game, face)
         return abs(own_m + expected_others - bid.quantity) <= self.CALZO_DIFF_MAX
 
     def _has_safe_bid_alternative(self, game: "Game", bot_id: str, own_dice: list, safe_prob: float) -> bool:
         """True si existe una apuesta válida con probabilidad >= safe_prob."""
-        strong = self._strong_faces(own_dice)
+        strong = self._strong_faces(own_dice, wild=_wild(game))
         for c in self.candidate_bids(game, bot_id, max_candidates=25, prefer_faces=strong):
             if self.prob_bid_holds_bayesian(game, c, bot_id) >= safe_prob:
                 return True
@@ -1585,10 +1597,7 @@ class VeryHardBot(BotStrategy):
 
         # Cobertura propia: cuántos dados propios coinciden con la cara apostada
         face = bid.face
-        if face == 1:
-            own_coverage = sum(1 for d in own_dice if d == 1)
-        else:
-            own_coverage = sum(1 for d in own_dice if d == face or d == 1)
+        own_coverage = _matches(game, own_dice, face)
 
         # Fracción de la apuesta cubierta por dados propios
         coverage_ratio = own_coverage / bid.quantity if bid.quantity > 0 else 0.0
@@ -1646,7 +1655,7 @@ class VeryHardBot(BotStrategy):
 
     def _choose_bid(self, game: "Game", bot_id: str,
                     own_dice: list, low_dice: bool) -> dict:
-        strong     = self._strong_faces(own_dice)
+        strong     = self._strong_faces(own_dice, wild=_wild(game))
         candidates = self.candidate_bids(game, bot_id, max_candidates=40, prefer_faces=strong)
 
         if not candidates:
@@ -1668,9 +1677,11 @@ class VeryHardBot(BotStrategy):
         return {"action": "bid", "quantity": chosen.quantity, "face": chosen.face}
 
     @staticmethod
-    def _strong_faces(dice: list[int]) -> list[int]:
+    def _strong_faces(dice: list[int], wild: bool = True) -> list[int]:
         if not dice:
             return list(range(2, 7)) + [1]
+        if not wild:
+            return _faces_by_count(dice)
         aces        = sum(1 for d in dice if d == 1)
         face_counts = {f: sum(1 for d in dice if d == f) + aces for f in range(2, 7)}
         return sorted(face_counts, key=lambda f: -face_counts[f]) + [1]
@@ -2030,7 +2041,7 @@ class ExpertBot(VeryHardBot):
         self._update_table_aggression(bot_id)
 
         own_dice   = game.players[bot_id].dice
-        dice_count = len(own_dice)
+        dice_count = game.players[bot_id].dice_count
         low_dice   = dice_count <= self.AGGRESSION_LOW_DICE
 
         if game.current_bid is not None:
@@ -2247,7 +2258,7 @@ class ExpertBot(VeryHardBot):
                     avoid_face = game.current_bid.face
                     break
 
-        strong = self._strong_faces(own_dice)
+        strong = self._strong_faces(own_dice, wild=_wild(game))
         if avoid_face is not None:
             strong = ([f for f in strong if f != avoid_face]
                       + [f for f in strong if f == avoid_face])
@@ -2286,13 +2297,8 @@ class ExpertBot(VeryHardBot):
         if total_dice == 0:
             return
 
-        aces = sum(1 for dice in all_dice.values() for d in dice if d == 1)
-
         def count_face(face: int) -> int:
-            if face == 1:
-                return sum(1 for dice in all_dice.values() for d in dice if d == 1)
-            return (sum(1 for dice in all_dice.values() for d in dice if d == face)
-                    + aces)
+            return sum(_matches(game, dice, face) for dice in all_dice.values())
 
         mem = self._get_mem(bot_id, game)
         for bid in mem.round_bids:
@@ -2414,7 +2420,74 @@ def decide(game: "Game", bot_id: str) -> dict:
         return {"action": "bid", "quantity": 1, "face": 2}
 
     strategy = _REGISTRY.get(player.bot_difficulty, _REGISTRY["medium"])
-    return strategy.decide(game, bot_id)
+    view = _view_for(game, bot_id)
+    decision = strategy.decide(view, bot_id)
+    return _obligado_prefer_dudo(view, bot_id, strategy, decision)
+
+
+def _obligado_prefer_dudo(game: "Game", bot_id: str, strategy: BotStrategy, decision: dict) -> dict:
+    """
+    En el obligado casi nadie puede cambiar la pinta, así que subir suele
+    dejar una apuesta peor que la actual. Si la apuesta elegida tiene menos
+    probabilidad de sostenerse que la de ganar dudando, el bot duda.
+    """
+    from game.models import Bid
+
+    current = game.current_bid
+    if (game.obligado is None or current is None or decision.get("action") != "bid"
+            or game.current_player_id() != bot_id or current.player_id == bot_id):
+        return decision
+    new = Bid(quantity=decision.get("quantity", 1), face=decision.get("face", 2),
+              player_id=bot_id, player_name=game.players[bot_id].name)
+    p_new = strategy.prob_bid_holds_bayesian(game, new, bot_id)
+    p_current = strategy.prob_bid_holds_bayesian(game, current, bot_id)
+    if p_new < 1 - p_current:
+        return {"action": "dudo"}
+    return decision
+
+
+def _view_for(game: "Game", bot_id: str) -> "Game":
+    """
+    En el obligado las estrategias reciben una copia superficial del juego en
+    la que los "dados propios" del bot son los dados que su modalidad le deja
+    ver: los suyos solo si los ve, y en póker indio los de los demás. Así
+    calculan con lo conocido y tratan el resto (total - conocidos) como
+    desconocido, sin ver nada que la modalidad no permita.
+    """
+    from game import obligado
+
+    player = game.players[bot_id]
+    if player.dice_count <= 0 or game.obligado is None:
+        return game
+    known = list(player.dice) if obligado.sees_own_dice(game, bot_id) else []
+    for dice in obligado.visible_dice(game, bot_id).values():
+        known.extend(dice)
+    view = copy.copy(game)
+    view.players = {**game.players, bot_id: dataclasses.replace(player, dice=known)}
+    return view
+
+
+# Peso de cada modalidad cuando un bot obliga. En partidas de bots de 2 a 4
+# jugadores las dos favorecen al que obliga (pierde el dado en 11-21% de las
+# rondas, contra 25-50% de una ronda normal), así que elige entre ambas por
+# igual para no jugar siempre la misma.
+_OBLIGADO_MODE_WEIGHTS = {"indio": 0.5, "ciego": 0.5}
+
+
+def choose_obligado_mode(game: "Game", bot_id: str) -> tuple[str, bool]:
+    """
+    Modalidad que elige un bot cuando obliga, entre las habilitadas, al azar
+    según _OBLIGADO_MODE_WEIGHTS. En ciego siempre mira su dado, que es lo que
+    le da ventaja en esa modalidad.
+    """
+    from game import obligado
+
+    modes = obligado.enabled_modes(game)
+    if not modes:
+        return None, False
+    weights = [_OBLIGADO_MODE_WEIGHTS.get(m, 0.5) for m in modes]
+    mode = random.choices(modes, weights=weights)[0]
+    return mode, mode == "ciego"
 
 
 def decide_direction(game: "Game", bot_id: str) -> str | None:
