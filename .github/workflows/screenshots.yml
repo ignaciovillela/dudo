@@ -1,0 +1,63 @@
+name: Capturas mesa 3D
+
+# Temporal para revisar el PR de la mesa 3D: saca capturas con Playwright
+# en una partida contra bots y las sube como artefacto. No despliega nada.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install app
+        run: pip install -r requirements.txt
+
+      - name: Start app
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_PASSWORD: postgres
+        run: |
+          nohup uvicorn main:app --port 8000 > uvicorn.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:8000/ > /dev/null && exit 0; sleep 1; done
+          cat uvicorn.log; exit 1
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright@1.66.1
+          npx playwright install --with-deps chromium
+
+      - name: Take screenshots
+        run: node scripts/screenshots.mjs http://localhost:8000/ screenshots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas-mesa-3d
+          path: |
+            screenshots
+            uvicorn.log

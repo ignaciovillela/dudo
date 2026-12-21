@@ -42,7 +42,7 @@ Dudo (del español "yo dudo") se juega en toda Sudamérica con distintos nombres
 
 ## Stack
 
-FastAPI + WebSockets · PostgreSQL (asyncpg) · frontend vanilla en HTML/CSS/JS servido por FastAPI · Docker.
+FastAPI + WebSockets · PostgreSQL (asyncpg) · frontend vanilla en HTML/CSS/JS servido por FastAPI · mesa 3D con Three.js (`static/table3d.js`) · Docker.
 
 ## Ejecutar en local
 
@@ -107,6 +107,17 @@ Se generan con `python scripts/seo_pages/build.py` a partir de los fragmentos de
 ```bash
 npm install
 npm run og:cover
+```
+
+## Mesa 3D
+
+La mesa de la partida se dibuja con Three.js (`static/table3d.js`): paño, cachos de cuero sobre los dados de cada rival que se levantan al revelar, y tus dados en 3D que caen rodando al empezar cada ronda. Three.js se carga solo al entrar a la partida, desde `static/vendor/three-dudo.min.js` (un subset minificado, ~140 KB con gzip). Si el navegador no tiene WebGL o el archivo no carga, se usa la mesa 2D de siempre. El botón **Mesa 3D/2D** de la barra de la partida cambia entre ambas y se recuerda en el navegador.
+
+Para actualizar Three.js o agregar una clase que use `table3d.js` (lista en `scripts/build-three.mjs`):
+
+```bash
+npm install
+npm run build:three
 ```
 
 ## Licencia
