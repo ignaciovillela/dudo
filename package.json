@@ -3,10 +3,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "og:cover": "node scripts/generate-og-cover.mjs"
+    "og:cover": "node scripts/generate-og-cover.mjs",
+    "build:three": "node scripts/build-three.mjs"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.187.0"
   }
 }
-

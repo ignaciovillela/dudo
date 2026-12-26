@@ -10,7 +10,8 @@ import uuid
 from fastapi import WebSocket
 
 from game.config import CHALLENGE_CONSECUTIVE_MS, CHALLENGE_GUARD_MS, DEBUG_MODE, DISCONNECT_GRACE_SECONDS, MAX_BID_QUANTITY, MAX_PLAYERS, RATE_LIMIT_MS, REVEAL_SECONDS
-from game.models import MATCH_STAT_FIELDS, Bid, Game, Player, RuleConfig, public_anon_id
+from game.models import MATCH_STAT_FIELDS, Bid, Game, ObligadoState, Player, RuleConfig, public_anon_id
+from game import obligado
 from game.rules import RuleEngine
 from game.rules.base import GameOutcome
 from game.actions import CalzoAction, DudoAction, DudoBidResult, DudoPasoResult
@@ -163,7 +164,10 @@ class GameManager:
                 "ghost_failures": dict(game.ghost_failures),
                 "ghost_cooldown": dict(game.ghost_cooldown),
                 "initial_total_dice": game.initial_total_dice,
+                "obligado": game.obligado.to_dict() if game.obligado else None,
+                "obligado_used": list(game.obligado_used),
                 "next_first_player": game.next_first_player,
+                "next_obligador": game.next_obligador,
                 "match_stats": {name: getattr(game, name) for name in MATCH_STAT_FIELDS},
             },
             "host": self.hosts.get(room_id),
@@ -212,7 +216,10 @@ class GameManager:
             ghost_failures=dict(gd.get("ghost_failures", {})),
             ghost_cooldown=dict(gd.get("ghost_cooldown", {})),
             initial_total_dice=gd.get("initial_total_dice", 0),
+            obligado=ObligadoState.from_dict(gd.get("obligado")),
+            obligado_used=set(gd.get("obligado_used", [])),
             next_first_player=gd.get("next_first_player", ""),
+            next_obligador=gd.get("next_obligador", ""),
         )
         for name in MATCH_STAT_FIELDS:
             setattr(game, name, dict(gd.get("match_stats", {}).get(name) or {}))
@@ -405,8 +412,13 @@ class GameManager:
 
         if game.phase in {"playing", "reveal"}:
             self._schedule_disconnect_resolution(room_id, player_id)
+            if obligado.is_choosing(game):
+                # Si se va el que obliga, la modalidad se elige por defecto
+                if game.obligado.player_id == player_id:
+                    await self._finish_obligado_choice(
+                        room_id, game, obligado.default_mode(game), False)
             # Backlog #4: if the player on turn left, the next one must be told right away.
-            if turn_changed and game.phase == "playing":
+            elif turn_changed and game.phase == "playing":
                 await self._announce_turn(room_id, game)
 
         await self._persist_room_state(room_id)
@@ -429,7 +441,7 @@ class GameManager:
             return
 
         # ── Sala pausada: los bots no actúan ──
-        if room_id in self.paused_rooms and msg_type in {"bid", "dudo", "calzo", "paso", "direction", "ready", "start", "select_bid"}:
+        if room_id in self.paused_rooms and msg_type in {"bid", "dudo", "calzo", "paso", "direction", "ready", "start", "select_bid", "obligado_mode"}:
             player = game.players.get(player_id)
             if player and player.is_bot:
                 return
@@ -466,6 +478,7 @@ class GameManager:
             "paso":      self._h_paso,
             "dudo":      self._h_dudo,
             "calzo":     self._h_calzo,
+            "obligado_mode": self._h_obligado_mode,
             "emoji":     self._h_emoji,
             "quick_chat": self._h_quick_chat,
             "audio_clip": self._h_audio_clip,
@@ -649,7 +662,7 @@ class GameManager:
                             reconnect_players[pid]["ghost_cooldown"] = game.ghost_cooldown_for(pid)
                 await self._send(room_id, reconnect_id, {
                     "type": "your_dice",
-                    "dice": old.dice,
+                    **self._dice_view(game, reconnect_id),
                     "round_number": game.round_number,
                     "total_dice": game.total_dice(),
                     "initial_total_dice": game.initial_total_dice,
@@ -660,6 +673,8 @@ class GameManager:
                 # reloj del resto e interrumpiría el reveal.
                 if game.phase == "playing" and (turn_changed or room_id not in self.turn_started_at):
                     await self._announce_turn(room_id, game)
+                elif obligado.is_choosing(game):
+                    await self._send(room_id, reconnect_id, self._obligado_choose_payload(game))
                 elif game.phase == "playing":
                     await self._send(room_id, reconnect_id, self._turn_payload(game))
             await self._persist_room_state(room_id)
@@ -857,7 +872,12 @@ class GameManager:
             outcome = self._outcome_by_absence(game, target_id, target.name)
             if outcome:
                 return await self._end_game(room_id, game, outcome)
-            if was_current and game.phase == "playing":
+            if obligado.is_choosing(game):
+                # Si expulsan al que obliga, la modalidad se elige por defecto
+                if game.obligado.player_id == target_id:
+                    await self._finish_obligado_choice(
+                        room_id, game, obligado.default_mode(game), False)
+            elif was_current and game.phase == "playing":
                 await self._announce_turn(room_id, game)
 
     async def _h_add_bot(self, room_id, player_id, game, msg):
@@ -1142,7 +1162,7 @@ class GameManager:
 
     async def _h_direction(self, room_id, player_id, game, msg):
         """Solo el primer jugador de la ronda puede cambiar sentido, y solo antes de su primera acción."""
-        if game.phase != "playing":
+        if game.phase != "playing" or obligado.is_choosing(game):
             return
         if player_id != game.round_first_player:
             return
@@ -1161,7 +1181,7 @@ class GameManager:
         await self._persist_room_state(room_id)
 
     async def _h_bid(self, room_id, player_id, game, msg):
-        if game.phase != "playing":
+        if game.phase != "playing" or obligado.is_choosing(game):
             return
         if game.current_player_id() != player_id:
             return await self._send(room_id, player_id,
@@ -1185,9 +1205,12 @@ class GameManager:
                                      "message": f"La cantidad máxima es {MAX_BID_QUANTITY}"})
 
         if not game.is_valid_bid(bid):
-            return await self._send(room_id, player_id,
-                                    {"type": "error",
-                                     "message": "La apuesta debe ser mayor a la anterior"})
+            message = "La apuesta debe ser mayor a la anterior"
+            if (game.obligado is not None and game.current_bid is not None
+                    and bid.face != game.current_bid.face
+                    and game.players[player_id].dice_count != 1):
+                message = "En el obligado no puedes cambiar la pinta"
+            return await self._send(room_id, player_id, {"type": "error", "message": message})
 
         self._cancel_turn_timeout(room_id)
         game.current_bid = bid
@@ -1200,7 +1223,7 @@ class GameManager:
         await self._persist_room_state(room_id)
 
     async def _h_select_bid(self, room_id, player_id, game, msg):
-        if game.phase != "playing":
+        if game.phase != "playing" or obligado.is_choosing(game):
             return
         if game.current_player_id() != player_id:
             return
@@ -1221,7 +1244,7 @@ class GameManager:
         game.players[player_id].selected_bid = bid
 
     async def _h_paso(self, room_id, player_id, game, msg):
-        if game.phase != "playing":
+        if game.phase != "playing" or obligado.is_choosing(game):
             return
         if game.current_player_id() != player_id:
             return await self._send(room_id, player_id,
@@ -1246,7 +1269,7 @@ class GameManager:
         await self._persist_room_state(room_id)
 
     async def _h_dudo(self, room_id, player_id, game, msg):
-        if game.phase != "playing":
+        if game.phase != "playing" or obligado.is_choosing(game):
             return
 
         action = DudoAction(game, player_id, self._rules_engine(game))
@@ -1355,7 +1378,7 @@ class GameManager:
         await self._apply_loss(room_id, game, result.loser_id)
 
     async def _h_calzo(self, room_id, player_id, game, msg):
-        if game.phase != "playing":
+        if game.phase != "playing" or obligado.is_choosing(game):
             return
 
         action = CalzoAction(game, player_id, self._rules_engine(game))
@@ -1562,6 +1585,8 @@ class GameManager:
         game.best_streaks = {}
         game.ghost_failures = {}
         game.ghost_cooldown = {}
+        game.obligado = None
+        game.obligado_used = set()
         active = game.active_players()
         game.current_player_idx = random.randint(0, len(active) - 1) if active else 0
         game.round_first_player = game.current_player_id()
@@ -1603,11 +1628,14 @@ class GameManager:
             return await self._end_game(room_id, game, outcome)
 
         # _prepare_round elige al siguiente si el perdedor quedó eliminado.
-        await self._new_round(room_id, game, loser_id)
+        obligador = loser_id if obligado.should_trigger(game, loser_id) else None
+        await self._new_round(room_id, game, loser_id, obligador)
 
-    async def _new_round(self, room_id: str, game: Game, first_player_id: str):
+    async def _new_round(self, room_id: str, game: Game, first_player_id: str,
+                         obligador: str | None = None):
         game.phase = "reveal"
         game.next_first_player = first_player_id
+        game.next_obligador = obligador or ""
         finished_round = game.round_number
         self._cancel_turn_timeout(room_id)
         await asyncio.sleep(REVEAL_SECONDS)
@@ -1621,8 +1649,10 @@ class GameManager:
         await self._broadcast(room_id, {
             "type": "new_round",
             "round_number": game.round_number,
+            "obligado": game.obligado.to_dict() if game.obligado else None,
         })
         await self._send_dice(room_id, game)
+        # Si hay obligado, esto pide la modalidad y nadie juega hasta que se elija.
         await self._announce_turn(room_id, game)
         await self._persist_room_state(room_id)
 
@@ -1645,6 +1675,91 @@ class GameManager:
         game.set_current_player(first_player_id)
         game.round_first_player = first_player_id
         game.next_first_player = ""
+        game.obligado = None
+        if game.next_obligador in game.players:
+            obligado.start(game, game.next_obligador)
+        game.next_obligador = ""
+
+    # ------------------------------------------------------------------ obligado
+
+    def _obligado_choose_payload(self, game: Game) -> dict:
+        pid = game.obligado.player_id
+        return {
+            "type": "obligado_choose",
+            "player_id": pid,
+            "player_name": game.players[pid].name if pid in game.players else "?",
+            "modes": obligado.enabled_modes(game),
+            "turn_timeout_seconds": game.rules.turn_timeout_seconds,
+        }
+
+    async def _ask_obligado_mode(self, room_id: str, game: Game):
+        await self._broadcast(room_id, self._obligado_choose_payload(game))
+        pid = game.obligado.player_id
+        player = game.players.get(pid)
+        if not player or not player.connected:
+            await self._finish_obligado_choice(room_id, game, obligado.default_mode(game), False)
+            return
+        if player.is_bot:
+            delay = random.uniform(1.0, 2.5)
+        elif game.rules.turn_timeout_seconds > 0:
+            delay = game.rules.turn_timeout_seconds
+        else:
+            return
+        self._schedule_obligado_auto_choice(room_id, game, pid, delay, bot=player.is_bot)
+
+    def _schedule_obligado_auto_choice(self, room_id: str, game: Game, pid: str, delay: float, bot: bool):
+        self._cancel_turn_timeout(room_id)
+        round_number = game.round_number
+
+        async def _runner():
+            try:
+                await asyncio.sleep(delay)
+                current = self.games.get(room_id)
+                if (not current or current.round_number != round_number
+                        or not obligado.is_choosing(current) or current.obligado.player_id != pid):
+                    return
+                if bot and room_id in self.paused_rooms:
+                    return  # al reanudar, _announce_turn vuelve a pedir la modalidad
+                # Soltar la referencia para que _finish_obligado_choice no cancele esta tarea
+                if self.turn_timeout_tasks.get(room_id) is asyncio.current_task():
+                    self.turn_timeout_tasks.pop(room_id, None)
+                if bot:
+                    mode, see_own = bot_engine.choose_obligado_mode(current, pid)
+                else:
+                    mode, see_own = obligado.default_mode(current), False
+                await self._finish_obligado_choice(room_id, current, mode, see_own)
+            except asyncio.CancelledError:
+                return
+
+        self.turn_timeout_tasks[room_id] = asyncio.create_task(_runner())
+
+    async def _finish_obligado_choice(self, room_id: str, game: Game, mode, see_own) -> str | None:
+        error = obligado.choose(game, game.obligado.player_id, mode, see_own)
+        if error:
+            return error
+        self._cancel_turn_timeout(room_id)
+        state = game.obligado
+        await self._broadcast(room_id, {
+            "type": "obligado_set",
+            "player_id": state.player_id,
+            "player_name": game.players[state.player_id].name if state.player_id in game.players else "?",
+            "mode": state.mode,
+            "see_own": state.see_own,
+        })
+        await self._send_dice(room_id, game)
+        await self._announce_turn(room_id, game)
+        await self._persist_room_state(room_id)
+        return None
+
+    async def _h_obligado_mode(self, room_id, player_id, game, msg):
+        if game.phase != "playing" or not obligado.is_choosing(game):
+            return
+        if player_id != game.obligado.player_id:
+            return await self._send(room_id, player_id,
+                                    {"type": "error", "message": "Solo el que obliga elige la modalidad"})
+        error = await self._finish_obligado_choice(room_id, game, msg.get("mode"), msg.get("see_own", False))
+        if error:
+            await self._send(room_id, player_id, {"type": "error", "message": error})
 
     async def _end_game(self, room_id: str, game: Game, outcome):
         game.phase = "lobby"
@@ -1717,6 +1832,8 @@ class GameManager:
         game.best_streaks = {}
         game.ghost_failures = {}
         game.ghost_cooldown = {}
+        game.obligado = None
+        game.obligado_used = set()
         game.reset_match_stats()
         await self._delete_room_state(room_id)
 
@@ -2014,6 +2131,7 @@ class GameManager:
             "round_first_player": game.round_first_player,
             "has_first_action": game.current_bid is not None or game.last_paso is not None,
             "turn_timeout_seconds": game.rules.turn_timeout_seconds,
+            "obligado": game.obligado.to_dict() if game.obligado else None,
         }
 
     def _spectator_state_payload(self, game: Game) -> dict:
@@ -2065,6 +2183,17 @@ class GameManager:
         self.hosts.pop(room_id, None)
         return None
 
+    @staticmethod
+    def _dice_view(game: Game, pid: str) -> dict:
+        """Lo que un jugador ve de los dados: los suyos y, en póker indio, los ajenos."""
+        player = game.players[pid]
+        hidden = player.dice_count > 0 and not obligado.sees_own_dice(game, pid)
+        view = {"dice": [] if hidden else player.dice, "dice_hidden": hidden}
+        if game.obligado is not None:
+            view["obligado"] = game.obligado.to_dict()
+            view["visible_dice"] = obligado.visible_dice(game, pid)
+        return view
+
     async def _send_dice(self, room_id: str, game: Game):
         players_dict = {p: pl.to_public_dict() for p, pl in game.players.items()}
         if game.rules.allow_ghost_gavilan:
@@ -2075,7 +2204,7 @@ class GameManager:
             if player.connected:
                 payload = {
                     "type": "your_dice",
-                    "dice": player.dice,
+                    **self._dice_view(game, pid),
                     "round_number": game.round_number,
                     "total_dice": game.total_dice(),
                     "initial_total_dice": game.initial_total_dice,
@@ -2095,6 +2224,11 @@ class GameManager:
             await self._send_debug_full_state(room_id, aid)
 
     async def _announce_turn(self, room_id: str, game: Game):
+        # Mientras el que obliga elige la modalidad no hay turno: se le vuelve a
+        # pedir (y se reprograma su elección automática) para que nada se trabe.
+        if obligado.is_choosing(game):
+            await self._ask_obligado_mode(room_id, game)
+            return
         self.turn_started_at[room_id] = time.monotonic()
         await self._broadcast(room_id, self._turn_payload(game))
         self._schedule_turn_timeout(room_id, game)
@@ -2639,6 +2773,8 @@ class GameManager:
     async def _run_bot_action(self, room_id: str, game: Game, bot_id: str):
         if room_id in self.paused_rooms:
             return  # sala pausada, el bot no actúa
+        if obligado.is_choosing(game):
+            return  # nadie actúa hasta que el que obliga elija la modalidad
         # Cambio de sentido: solo si el bot es round_first_player y no hay acción aún
         if (game.round_first_player == bot_id
                 and game.current_bid is None
@@ -2684,6 +2820,12 @@ class GameManager:
         if action == "bid":
             qty = decision.get("quantity", 1)
             face = decision.get("face", 2)
+            candidate = Bid(quantity=qty, face=face, player_id=bot_id,
+                            player_name=game.players[bot_id].name)
+            if not game.is_valid_bid(candidate):
+                # p. ej. un cambio de pinta prohibido por el obligado
+                fallback = self._min_timeout_bid(game, bot_id)
+                qty, face = fallback.quantity, fallback.face
             await self._h_bid(room_id, bot_id, game, {"quantity": qty, "face": face})
             await self._maybe_bot_chat(room_id, bot_id, "bid")
 

@@ -2,6 +2,7 @@ import pytest
 
 from game.actions import CalzoAction, DudoAction
 from game.highlights import build_highlights, build_titles, prob_at_least, prob_exact, record_challenge
+from game.models import ObligadoState
 from game.rules import RuleEngine
 from tests.helpers import bid, make_game
 
@@ -94,3 +95,13 @@ def test_stats_reset_between_games():
     game.highlights = {"dudo": {}}
     game.reset_match_stats()
     assert game.calzo_gains == {} and game.highlights == {}
+
+
+def test_probabilities_in_obligado_follow_what_each_mode_shows():
+    game = make_game({"a": [3], "b": [3, 1]})
+    game.obligado = ObligadoState(player_id="a", mode="ciego")
+    assert prob_at_least(game, "a", bid(1, 3)) == pytest.approx(1 - (5 / 6) ** 3)  # no ve nada
+    game.obligado.see_own = True
+    assert prob_at_least(game, "a", bid(1, 3)) == 1
+    game.obligado = ObligadoState(player_id="a", mode="indio")
+    assert prob_at_least(game, "a", bid(2, 3)) == pytest.approx(1 / 6)  # ve [3, 1]; el as no es comodín

@@ -34,3 +34,12 @@ def test_websocket_survives_garbage(client):
         joined = ws.receive_json()
         assert joined["type"] == "joined"
         assert "anon-1" not in str(joined)
+
+
+def test_home_versions_every_own_asset(client):
+    """Sin ?v= el navegador puede mezclar archivos viejos y nuevos tras un deploy."""
+    import re
+    html = client.get("/").text
+    assets = re.findall(r'(?:src|href)="(/static/[^"]+\.(?:js|css)[^"]*)"', html)
+    assert len(assets) >= 4
+    assert all("?v=" in a for a in assets), assets

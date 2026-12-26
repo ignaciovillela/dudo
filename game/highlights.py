@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from game import obligado
 from game.actions import CalzoResult, DudoBidResult
 from game.config import face_name
 
@@ -22,8 +23,9 @@ if TYPE_CHECKING:
 MAX_TITLES = 6
 
 
-def _p_match(face: int) -> float:
-    return 1 / 6 if face == 1 else 2 / 6
+def _p_match(game: "Game", face: int) -> float:
+    """Los ases son comodines, salvo en la ronda de obligado."""
+    return 1 / 6 if face == 1 or game.obligado is not None else 2 / 6
 
 
 def _exactly(k: int, n: int, p: float) -> float:
@@ -33,24 +35,28 @@ def _exactly(k: int, n: int, p: float) -> float:
 
 
 def _need_and_unknown(game: "Game", viewer_id: str, bid: "Bid") -> tuple[int, int]:
-    """(coincidencias que faltan en dados ajenos, cantidad de dados ajenos)."""
+    """(coincidencias que faltan entre los dados que no ve, cantidad de esos dados)."""
     viewer = game.players.get(viewer_id)
-    own = viewer.dice if viewer else []
-    matches = sum(d == bid.face or (bid.face != 1 and d == 1) for d in own)
+    # En el obligado puede no ver los suyos y, en póker indio, ver los ajenos.
+    known = list(viewer.dice) if viewer and obligado.sees_own_dice(game, viewer_id) else []
+    for dice in obligado.visible_dice(game, viewer_id).values():
+        known += dice
+    wild = bid.face != 1 and game.obligado is None
+    matches = sum(d == bid.face or (wild and d == 1) for d in known)
     on_table = sum(len(p.dice) for p in game.players.values() if p.connected)
-    return bid.quantity - matches, max(0, on_table - len(own))
+    return bid.quantity - matches, max(0, on_table - len(known))
 
 
 def prob_at_least(game: "Game", viewer_id: str, bid: "Bid") -> float:
     need, unknown = _need_and_unknown(game, viewer_id, bid)
     if need <= 0:
         return 1.0
-    return sum(_exactly(k, unknown, _p_match(bid.face)) for k in range(need, unknown + 1))
+    return sum(_exactly(k, unknown, _p_match(game, bid.face)) for k in range(need, unknown + 1))
 
 
 def prob_exact(game: "Game", viewer_id: str, bid: "Bid") -> float:
     need, unknown = _need_and_unknown(game, viewer_id, bid)
-    return _exactly(need, unknown, _p_match(bid.face))
+    return _exactly(need, unknown, _p_match(game, bid.face))
 
 
 def _add(counter: dict, pid: str, amount=1) -> None:

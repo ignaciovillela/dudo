@@ -5,6 +5,7 @@ import json
 import pytest
 
 import game.manager as manager_module
+from game import obligado
 from game.manager import GameManager
 from game.models import public_anon_id
 from tests.helpers import bid
@@ -276,3 +277,24 @@ def test_recovering_dice_is_capped_at_the_initial_amount(manager):  # noqa: F811
     game.set_current_player("b")
     run(manager.handle_message("test", "c", {"type": "calzo"}))
     assert game.players["c"].dice_count == 3
+
+
+# ── Obligado ─────────────────────────────────────────────────────────────────
+
+def test_restart_during_the_reveal_keeps_the_pending_obligado(manager):  # noqa: F811
+    game, _ = seat(manager, {"a": [2], "b": [4, 5]}, current="a")
+    game.phase, game.next_first_player, game.next_obligador = "reveal", "a", "a"
+    other = GameManager()
+    other._restore_room_from_state("test", json.loads(json.dumps(manager._serialize_room_state("test"))))
+    assert other.games["test"].obligado.player_id == "a"
+
+
+def test_reconnecting_while_choosing_asks_again_only_to_that_player(manager):  # noqa: F811
+    game, ws = seat(manager, {"a": [2], "b": [4, 5]}, current="a")
+    give_ids(game)
+    obligado.start(game, "a")
+    manager.turn_started_at["test"] = 0
+    back, join = join_as(manager, "nuevo", reconnect_id="a", anon_id="secreto-a")
+    run(join)
+    assert back.of_type("obligado_choose")
+    assert not ws["b"].of_type("obligado_choose")

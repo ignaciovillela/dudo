@@ -285,6 +285,18 @@
                   <button type="button" class="rule-help" data-tooltip="Permite que jugadores eliminados intenten dudo/calzo fantasma para revivir. Si fallan, nadie se entera y el cooldown aumenta." aria-label="Detalle de Gavilán fantasma"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
                 </span>
               </label>
+              <label class="check-row">
+                <input id="rule-obligado-ciego" type="checkbox" onchange="onHostRulesChanged()" />
+                <span class="rule-line">Obligado: nadie ve
+                  <button type="button" class="rule-help" data-tooltip="La primera vez que un jugador queda con un dado, obliga y puede elegir esta modalidad: nadie ve sus dados; el que obliga puede elegir ver el suyo. La pinta no se cambia, salvo un jugador con un dado." aria-label="Detalle de obligado nadie ve"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
+                </span>
+              </label>
+              <label class="check-row">
+                <input id="rule-obligado-indio" type="checkbox" onchange="onHostRulesChanged()" />
+                <span class="rule-line">Obligado: póker indio
+                  <button type="button" class="rule-help" data-tooltip="La primera vez que un jugador queda con un dado, obliga y puede elegir esta modalidad: cada uno ve los dados de los demás, pero no los suyos. La pinta no se cambia, salvo un jugador con un dado." aria-label="Detalle de obligado póker indio"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
+                </span>
+              </label>
               <div class="check-row timeout-row">
                 <span class="rule-line">Dados por jugador
                   <button type="button" class="rule-help" data-tooltip="Con cuántos dados empieza cada uno; también es el máximo al recuperar.&#10;Con 3 o 4 las partidas son más cortas, pero no hay paso válido (pide 5 dados)." aria-label="Detalle de dados por jugador"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
@@ -353,6 +365,11 @@
 
     <!-- ── Table ── -->
     <div class="game-table">
+
+      <!-- Cambio rápido entre mesa 3D y 2D -->
+      <button id="btn-table-view" class="table-view-toggle" type="button" onclick="toggleTable3D()" title="Cambiar entre la mesa 3D y la 2D" aria-pressed="true" style="display:none">
+        <i class="fa-solid fa-cube" aria-hidden="true"></i> <span id="table-view-label">Ver 2D</span>
+      </button>
 
       <!-- Other players (top) -->
       <div id="other-players" class="other-players"></div>
@@ -475,6 +492,11 @@
           <span id="disp-total" class="stat-val">—</span>
         </div>
         <div class="stat-divider"></div>
+        <button id="btn-table3d" class="stat stat-help" type="button" onclick="toggleTable3D()" title="Cambiar entre la mesa 3D y la 2D" aria-pressed="true" style="display:none">
+          <span class="stat-lbl"><i class="fa-solid fa-cube" aria-hidden="true"></i> Ver mesa</span>
+          <span id="table3d-label" class="stat-val">2D</span>
+        </button>
+        <div class="stat-divider"></div>
         <button class="stat stat-help" type="button" onclick="openTutorial()" title="Repasar las reglas sin salir de la partida">
           <span class="stat-lbl"><i class="fa-solid fa-circle-question" aria-hidden="true"></i> Reglas</span>
           <span class="stat-val stat-help-icon"><i class="fa-solid fa-graduation-cap" aria-hidden="true"></i></span>
@@ -593,6 +615,20 @@
   </div>
 </div>
 
+<div id="obligado-modal" class="stats-modal" style="display:none">
+  <div class="stats-box">
+    <h2><i class="fa-solid fa-hand-point-up" aria-hidden="true"></i> ¡Obligas!</h2>
+    <p>Elige cómo se juega esta ronda. La pinta no se puede cambiar, salvo un jugador con un dado.</p>
+    <div class="lobby-actions obligado-options">
+      <button id="obligado-btn-ciego" class="btn btn-gold" type="button" onclick="sendObligadoMode('ciego')">Nadie ve</button>
+      <button id="obligado-btn-indio" class="btn btn-gold" type="button" onclick="sendObligadoMode('indio')">Póker indio</button>
+    </div>
+    <label id="obligado-see-own-row" class="paso-confirm-skip-label">
+      <input id="obligado-see-own" type="checkbox" /> En "Nadie ve", quiero ver mi dado
+    </label>
+  </div>
+</div>
+
 <div id="leave-confirm-modal" class="stats-modal" style="display:none">
   <div class="stats-box" role="dialog" aria-modal="true" aria-labelledby="leave-confirm-title">
     <h2 id="leave-confirm-title"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i> Salir de la partida</h2>
@@ -708,6 +744,7 @@
   </div>
 </div>
 
+<script src="/static/table3d.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/tutorial.js"></script>
 </body>
