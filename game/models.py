@@ -1,8 +1,20 @@
+import hashlib
 import math
 import random
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Optional
+
+
+def public_anon_id(anon_id: Optional[str]) -> Optional[str]:
+    """Identificador que ven los demás jugadores.
+
+    El anon_id funciona como credencial (reconexión, audios y estadísticas propias),
+    así que nunca se envía a terceros: se publica este derivado irreversible.
+    """
+    if not anon_id:
+        return None
+    return "pub-" + hashlib.sha256(anon_id.encode("utf-8")).hexdigest()[:24]
 
 
 @dataclass
@@ -29,7 +41,7 @@ class Player:
             "ready": self.ready,
             "is_bot": self.is_bot,
             "bot_difficulty": self.bot_difficulty if self.is_bot else None,
-            "anon_id": self.anon_id if not self.is_bot else None,
+            "anon_id": public_anon_id(self.anon_id) if not self.is_bot else None,
         }
 
 
@@ -59,6 +71,7 @@ class RuleConfig:
     allow_throwable_emojis: bool = True
     bot_chat_enabled: bool = True
     allow_ghost_gavilan: bool = False
+    initial_dice: int = 5  # 3..6; también es el tope al recuperar dados
 
     def to_dict(self) -> dict:
         return {
@@ -69,6 +82,7 @@ class RuleConfig:
             "allow_throwable_emojis": self.allow_throwable_emojis,
             "bot_chat_enabled": self.bot_chat_enabled,
             "allow_ghost_gavilan": self.allow_ghost_gavilan,
+            "initial_dice": self.initial_dice,
         }
 
     @classmethod
@@ -83,6 +97,7 @@ class RuleConfig:
                 allow_throwable_emojis=base.allow_throwable_emojis,
                 bot_chat_enabled=base.bot_chat_enabled,
                 allow_ghost_gavilan=base.allow_ghost_gavilan,
+                initial_dice=base.initial_dice,
             )
 
         elimination_mode = payload.get("elimination_mode", base.elimination_mode)
@@ -96,6 +111,13 @@ class RuleConfig:
             timeout_seconds = base.turn_timeout_seconds
         if timeout_seconds not in {0, 30, 60, 90}:
             timeout_seconds = base.turn_timeout_seconds
+
+        try:
+            initial_dice = int(payload.get("initial_dice", base.initial_dice))
+        except (TypeError, ValueError):
+            initial_dice = base.initial_dice
+        if initial_dice not in {3, 4, 5, 6}:
+            initial_dice = base.initial_dice
 
         return cls(
             elimination_mode=elimination_mode,
@@ -113,7 +135,18 @@ class RuleConfig:
             allow_ghost_gavilan=bool(
                 payload.get("allow_ghost_gavilan", base.allow_ghost_gavilan)
             ),
+            initial_dice=initial_dice,
         )
+
+
+# Contadores de Game que viven lo que dura una partida: se reinician juntos y se
+# guardan con la sala para que sobrevivan a un reinicio del servidor.
+MATCH_STAT_FIELDS = (
+    "pasos_count", "dudos_count", "dudos_won", "calzos_count", "calzos_hit",
+    "gavilanes_won", "gavilanes_lost", "ghost_revivals", "calzo_gains",
+    "dice_lost", "dice_taken", "hardest_dudo",
+    "highlights", "lies_survived", "bid_time_sum", "bid_time_count",
+)
 
 
 @dataclass
@@ -152,6 +185,22 @@ class Game:
     dice_lost: dict = field(default_factory=dict)         # pid → dados perdidos
     dice_taken: dict = field(default_factory=dict)        # pid → dados quitados a otros
     hardest_dudo: dict = field(default_factory=dict)      # pid → {"qty":int,"face":int,"diff":int}
+
+    # Momentos y títulos de fin de partida (ver game/highlights.py)
+    highlights: dict = field(default_factory=dict)        # tipo → mejor momento de ese tipo
+    lies_survived: dict = field(default_factory=dict)     # pid → apuestas falsas que nadie dudó
+    bid_time_sum: dict = field(default_factory=dict)      # pid → segundos usados apostando
+    bid_time_count: dict = field(default_factory=dict)    # pid → apuestas cronometradas
+
+    next_first_player: str = ""  # quién abre la ronda siguiente (vigente durante el reveal)
+
+    @property
+    def max_dice(self) -> int:
+        return self.rules.initial_dice
+
+    def reset_match_stats(self):
+        for name in MATCH_STAT_FIELDS:
+            setattr(self, name, {})
 
     def ghost_cooldown_for(self, pid: str) -> int:
         return self.ghost_cooldown.get(pid, 0)
@@ -198,6 +247,22 @@ class Game:
         if not active:
             return ""
         return active[self.current_player_idx % len(active)]
+
+    def next_active_after(self, player_id: str) -> str:
+        """Siguiente jugador activo después de `player_id` en el sentido actual.
+
+        Funciona aunque `player_id` ya no esté activo (eliminado o desconectado).
+        """
+        active = self.active_players()
+        if player_id not in self.player_order:
+            return active[0] if active else ""
+        start = self.player_order.index(player_id)
+        size = len(self.player_order)
+        for step in range(1, size + 1):
+            candidate = self.player_order[(start + self.direction * step) % size]
+            if candidate in active:
+                return candidate
+        return ""
 
     def set_current_player(self, player_id: str):
         active = self.active_players()

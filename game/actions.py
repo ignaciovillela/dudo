@@ -146,7 +146,7 @@ class DudoAction:
         challenger_gained = False
         if is_gavilan and not bid_holds:
             p = game.players[pid]
-            if p.dice_count < 5:
+            if p.dice_count < game.max_dice:
                 challenger_gained = True
 
         return DudoBidResult(
@@ -173,7 +173,7 @@ class DudoAction:
         challenger_gained = False
         if not paso_valid and is_gavilan:
             p = game.players[pid]
-            if p.dice_count < 5:
+            if p.dice_count < game.max_dice:
                 challenger_gained = True
 
         return DudoPasoResult(
@@ -285,7 +285,7 @@ class CalzoAction:
         can_recover_on_turn = self._engine.calzo_recovers_on_turn()
         if exact and (is_gavilan or can_recover_on_turn):
             p = game.players[pid]
-            if p.dice_count < 5:
+            if p.dice_count < game.max_dice:
                 challenger_gained = True
 
         return CalzoResult(

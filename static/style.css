@@ -843,7 +843,8 @@ select:focus { border-color: rgba(232,184,109,0.5); }
 .lp-room-code-row { display: flex; align-items: center; gap: 8px; }
 .lp-room-code {
   font-family: 'Cinzel', serif;
-  font-size: 1.6rem;
+  font-size: 1.35rem;
+  white-space: nowrap;
   color: var(--gold);
   letter-spacing: 0.12em;
   line-height: 1;
@@ -1347,6 +1348,7 @@ select:focus { border-color: rgba(232,184,109,0.5); }
 /* ── Action buttons ── */
 .lp-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -3532,6 +3534,8 @@ input.input-error {
   max-width: min(96vw, 960px);
   width: 100%;
   box-sizing: border-box;
+  max-height: calc(100dvh - 24px);
+  overflow: hidden auto;
   box-shadow:
     0 0 0 1px rgba(232,184,109,0.08) inset,
     0 0 100px rgba(232,184,109,0.14),
@@ -3539,6 +3543,7 @@ input.input-error {
     0 40px 80px rgba(0,0,0,0.7);
   animation: goBoxIn 0.5s cubic-bezier(0.34,1.56,0.64,1);
 }
+.game-over-box > * { flex-shrink: 0; }
 @keyframes goBoxIn {
   from { opacity: 0; transform: scale(0.88) translateY(20px); }
   to   { opacity: 1; transform: scale(1) translateY(0); }
@@ -3571,11 +3576,58 @@ input.input-error {
   opacity: 0.85;
 }
 .go-btn { padding: 12px 36px; font-size: 1rem; }
+@media (max-width: 600px) {
+  .game-over-box { padding: 22px 16px; gap: 12px; border-radius: 20px; }
+  .go-dice-row   { display: none; }
+  .go-title      { font-size: 1.6rem; }
+}
+
+/* Momentos y títulos */
+.go-moments { width: 100%; }
+.go-moments-heading {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+.go-moments-list {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+.go-moment {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  text-align: left;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.go-moment--highlight { background: rgba(232,184,109,0.08); }
+.go-moment--self      { border-color: rgba(232,184,109,0.55); }
+.go-moment-emoji  { font-size: 1.4rem; line-height: 1.2; flex-shrink: 0; }
+.go-moment > div  { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.go-moment-title  { font-size: 0.74rem; color: var(--gold); }
+.go-moment-player { font-size: 0.92rem; color: var(--cream); overflow-wrap: anywhere; }
+.go-moment-detail { font-size: 0.76rem; line-height: 1.35; color: var(--text-dim); }
+
+/* Entrando a una sala: feedback mientras responde el servidor */
+.is-joining .btn-join-main,
+.is-joining .btn-join-secondary { opacity: 0.6; cursor: progress; }
+.is-joining .btn-join-main i,
+.is-joining .btn-join-secondary i { animation: joinPulse 0.9s ease-in-out infinite alternate; }
+@keyframes joinPulse { from { opacity: 0.25; } to { opacity: 1; } }
 
 /* Standings table */
-.go-table-wrap {
-  width: 100%;
-  overflow-x: auto;
+/* Solo se desplaza donde la tabla no cabe: con overflow los tooltips se cortan. */
+.go-table-wrap { width: 100%; }
+@media (max-width: 620px) {
+  .go-table-wrap { overflow-x: auto; }
 }
 .go-standings {
   border-collapse: collapse;

@@ -10,9 +10,11 @@ import uuid
 from fastapi import WebSocket
 
 from game.config import CHALLENGE_CONSECUTIVE_MS, CHALLENGE_GUARD_MS, DEBUG_MODE, DISCONNECT_GRACE_SECONDS, MAX_BID_QUANTITY, MAX_PLAYERS, RATE_LIMIT_MS, REVEAL_SECONDS
-from game.models import Bid, Game, Player, RuleConfig
+from game.models import MATCH_STAT_FIELDS, Bid, Game, Player, RuleConfig, public_anon_id
 from game.rules import RuleEngine
+from game.rules.base import GameOutcome
 from game.actions import CalzoAction, DudoAction, DudoBidResult, DudoPasoResult
+from game.highlights import build_highlights, build_titles, record_challenge
 import game.bot as bot_engine
 from game.db import get_pool
 from game.audio_clips import (
@@ -29,6 +31,15 @@ log = logging.getLogger(__name__)
 _QUICK_PHRASES_DATA = json.loads(
     (pathlib.Path(__file__).resolve().parents[1] / "static" / "quick_phrases.json").read_text(encoding="utf-8")
 )
+
+# Tiempo que se espera a los jugadores que figuran conectados pero no tienen conexión
+# (reinicio del servidor o caída simultánea) antes de tratarlos como desconectados.
+_ABSENCE_SWEEP_SECONDS = 20
+
+# Mensajes con frecuencia limitada (RATE_LIMIT_MS). Los de lobby (ready, start, reglas…)
+# quedan fuera: el cliente envía varios seguidos, por ejemplo al aceptar la revancha.
+_CHAT_MESSAGES = frozenset({"emoji", "quick_chat", "audio_clip", "rename"})
+_PLAY_MESSAGES = frozenset({"bid", "paso", "dudo", "calzo", "direction"})
 
 # ---------------------------------------------------------------------------
 # XP constants
@@ -83,6 +94,7 @@ class GameManager:
         # Tasks de gavilán fuera de turno: (room_id, bot_id) → Task
         # Se cancelan antes de crear uno nuevo para evitar duplicados por bid.
         self.gavilan_tasks: dict[tuple[str, str], asyncio.Task] = {}
+        self.absence_sweep_tasks: dict[str, asyncio.Task] = {}
 
     # ------------------------------------------------------------------ state persistence
 
@@ -151,6 +163,8 @@ class GameManager:
                 "ghost_failures": dict(game.ghost_failures),
                 "ghost_cooldown": dict(game.ghost_cooldown),
                 "initial_total_dice": game.initial_total_dice,
+                "next_first_player": game.next_first_player,
+                "match_stats": {name: getattr(game, name) for name in MATCH_STAT_FIELDS},
             },
             "host": self.hosts.get(room_id),
             "admin_sessions": list(self.admin_sessions.get(room_id, set())),
@@ -198,7 +212,14 @@ class GameManager:
             ghost_failures=dict(gd.get("ghost_failures", {})),
             ghost_cooldown=dict(gd.get("ghost_cooldown", {})),
             initial_total_dice=gd.get("initial_total_dice", 0),
+            next_first_player=gd.get("next_first_player", ""),
         )
+        for name in MATCH_STAT_FIELDS:
+            setattr(game, name, dict(gd.get("match_stats", {}).get(name) or {}))
+
+        # El reinicio cortó la espera del reveal: abrir directamente la ronda siguiente.
+        if game.phase == "reveal":
+            self._prepare_round(game, game.next_first_player or game.current_player_id())
 
         self.games[room_id] = game
 
@@ -289,6 +310,8 @@ class GameManager:
                     self._cancel_turn_timeout(room_id)
                     for pid in list(game.players.keys()):
                         self._cancel_disconnect_resolution(room_id, pid)
+                # Si nadie vuelve, la sala se limpia igual que tras una desconexión total.
+                self._schedule_room_cleanup(room_id)
                 count += 1
                 log.info("[persist] restored room %s (phase=%s, players=%d)",
                          room_id, game.phase if game else "?", len(game.players) if game else 0)
@@ -326,6 +349,7 @@ class GameManager:
     async def disconnect(self, room_id: str, player_id: str):
         self.connections.get(room_id, {}).pop(player_id, None)
         self.last_message_at.pop(player_id, None)
+        self.last_message_at.pop(f"{player_id}:chat", None)
         game = self.games.get(room_id)
 
         # Si no quedan conexiones, programar limpieza diferida para permitir reconexión
@@ -379,10 +403,10 @@ class GameManager:
         if host_changed_msg:
             await self._broadcast(room_id, host_changed_msg)
 
-        if game.phase == "playing":
+        if game.phase in {"playing", "reveal"}:
             self._schedule_disconnect_resolution(room_id, player_id)
             # Backlog #4: if the player on turn left, the next one must be told right away.
-            if turn_changed:
+            if turn_changed and game.phase == "playing":
                 await self._announce_turn(room_id, game)
 
         await self._persist_room_state(room_id)
@@ -417,7 +441,11 @@ class GameManager:
             return
         if player_id in self.admin_sessions.get(room_id, set()):
             return  # admin no participa en el juego normal
-        if msg_type not in {"join", "connected", "select_bid", "become_spectator", "become_player", "add_bot", "remove_bot", "leave", "reorder"} and not self._allow_message(player_id):
+        # El límite descarta en silencio, así que solo cubre lo que se puede repetir a gusto.
+        # El chat lleva su propia cuenta para no comerse una jugada hecha justo después.
+        if msg_type in _CHAT_MESSAGES and not self._allow_message(f"{player_id}:chat"):
+            return
+        if msg_type in _PLAY_MESSAGES and not self._allow_message(player_id):
             return
         handlers = {
             "join":      self._h_join,
@@ -500,16 +528,53 @@ class GameManager:
             return
         await self._broadcast(room_id, {
             "type": "audio_clips_updated",
-            "anon_id": anon_id,
+            "anon_id": public_anon_id(anon_id),
         })
 
+    def resolve_anon_id(self, room_id: str, value: str | None) -> str | None:
+        """Traduce el identificador público de un jugador presente a su anon_id real.
+
+        Un anon_id real se devuelve tal cual: quien lo conoce es su dueño.
+        """
+        game = self.games.get(room_id)
+        if game and value:
+            present = [p.anon_id for p in game.players.values()]
+            present += self.client_anon_ids.get(room_id, {}).values()
+            for anon_id in present:
+                if anon_id and public_anon_id(anon_id) == value:
+                    return anon_id
+        return value
+
     # ------------------------------------------------------------------ handlers
+
+    def _owns_seat(self, room_id: str, game: Game, seat_id, anon_id: str | None) -> bool:
+        if not isinstance(seat_id, str) or not anon_id:
+            return False
+        if seat_id in game.players:
+            return game.players[seat_id].anon_id == anon_id
+        if seat_id in game.spectators:
+            return self.client_anon_ids.get(room_id, {}).get(seat_id) == anon_id
+        return False
+
+    def _abandoned_seat(self, room_id: str, game: Game, anon_id: str | None) -> str | None:
+        """Asiento sin conexión de este jugador en la partida en curso, si perdió su sesión."""
+        if not anon_id or game.phase == "lobby":
+            return None
+        live = self.connections.get(room_id, {})
+        return next(
+            (pid for pid, p in game.players.items() if p.anon_id == anon_id and pid not in live),
+            None,
+        )
 
     async def _h_join(self, room_id, player_id, game, msg):
         # ── Intento de reconexión ─────────────────────────────────────────────
         anon_id = normalize_anon_id(msg.get("anon_id"))
         self._track_anon_id(room_id, player_id, anon_id)
+        self._schedule_absence_sweep(room_id)
         reconnect_id = msg.get("reconnect_id")
+        # Los player_id son públicos: solo el dueño del asiento (mismo anon_id) lo retoma.
+        if not self._owns_seat(room_id, game, reconnect_id, anon_id):
+            reconnect_id = self._abandoned_seat(room_id, game, anon_id)
         if reconnect_id and reconnect_id in game.spectators:
             old_name = game.spectators[reconnect_id]
             ws = self.connections[room_id].pop(player_id, None)
@@ -538,7 +603,7 @@ class GameManager:
                 old.anon_id = anon_id
                 self._track_anon_id(room_id, reconnect_id, anon_id)
             self.client_anon_ids.get(room_id, {}).pop(player_id, None)
-            game.set_player_connected(reconnect_id, True)
+            turn_changed = game.set_player_connected(reconnect_id, True)
             self._cancel_disconnect_resolution(room_id, reconnect_id)
 
             host_changed_msg = None
@@ -587,10 +652,16 @@ class GameManager:
                     "dice": old.dice,
                     "round_number": game.round_number,
                     "total_dice": game.total_dice(),
+                    "initial_total_dice": game.initial_total_dice,
                     "players": reconnect_players,
                     "has_passed": reconnect_id in game.passed_players,
                 })
-                await self._announce_turn(room_id, game)
+                # Solo se anuncia a todos si hace falta: repetir el turno reiniciaría el
+                # reloj del resto e interrumpiría el reveal.
+                if game.phase == "playing" and (turn_changed or room_id not in self.turn_started_at):
+                    await self._announce_turn(room_id, game)
+                elif game.phase == "playing":
+                    await self._send(room_id, reconnect_id, self._turn_payload(game))
             await self._persist_room_state(room_id)
             return
 
@@ -750,12 +821,10 @@ class GameManager:
         self._cancel_disconnect_resolution(room_id, target_id)
 
         # Calcular antes de eliminar si el kickeado tiene el turno activo
-        was_current = game.phase == "playing" and game.current_player_id() == target_id
-        if was_current:
-            game.advance_turn()
-            next_player_id = game.current_player_id()
-            # Restaurar idx para que apunte al kickeado mientras aún existe (se corregirá tras el del)
-            game.set_current_player(target_id)
+        # y a quién le toca después: borrar a alguien desplaza el índice de turno.
+        turn_holder = game.current_player_id()
+        was_current = turn_holder == target_id
+        next_player_id = game.next_active_after(target_id) if was_current else turn_holder
 
         await self._send(room_id, target_id, {
             "type": "kicked",
@@ -783,14 +852,13 @@ class GameManager:
 
         await self._persist_room_state(room_id)
 
-        if game.phase == "playing":
-            outcome = self._rules_engine(game).resolve_outcome(game, target_id)
+        if game.phase in {"playing", "reveal"}:
+            game.set_current_player(next_player_id)
+            outcome = self._outcome_by_absence(game, target_id, target.name)
             if outcome:
                 return await self._end_game(room_id, game, outcome)
-            # Si el kickeado era el jugador activo, ajustar el índice al siguiente jugador
-            if was_current:
-                game.set_current_player(next_player_id)
-            await self._announce_turn(room_id, game)
+            if was_current and game.phase == "playing":
+                await self._announce_turn(room_id, game)
 
     async def _h_add_bot(self, room_id, player_id, game, msg):
         if game.phase != "lobby":
@@ -966,11 +1034,11 @@ class GameManager:
         await self._persist_room_state(room_id)
 
     async def _h_leave(self, room_id, player_id, game, msg):
-        """El jugador abandona la sala voluntariamente (solo en lobby)."""
-        if game.phase != "lobby":
-            return
+        """El jugador abandona la sala voluntariamente."""
         if player_id not in game.players:
             return
+        if game.phase != "lobby":
+            return await self._abandon_game(room_id, player_id, game)
 
         player = game.players[player_id]
         was_host = self._host_id(room_id, game) == player_id
@@ -991,11 +1059,13 @@ class GameManager:
 
         # Si era el host, reasignar
         new_host_msg = None
-        if was_host and game.player_order:
-            new_host_id = game.player_order[0]
+        new_host_id = self._pick_connected_host(game) if was_host else None
+        if was_host:
+            self.hosts.pop(room_id, None)
+        if new_host_id:
             self.hosts[room_id] = new_host_id
             new_host_msg = {
-                "type": "new_host",
+                "type": "host_changed",
                 "new_host_id": new_host_id,
                 "new_host_name": game.players[new_host_id].name,
             }
@@ -1008,6 +1078,29 @@ class GameManager:
         })
         if new_host_msg:
             await self._broadcast(room_id, new_host_msg)
+        if not self.connections.get(room_id):
+            self._schedule_room_cleanup(room_id)
+        await self._persist_room_state(room_id)
+
+    async def _abandon_game(self, room_id: str, player_id: str, game: Game):
+        """Salir en plena partida: como una desconexión, pero sin esperar el plazo de gracia.
+
+        El asiento se conserva, así que puede volver mientras la partida siga.
+        """
+        name = game.players[player_id].name
+        ws = self.connections.get(room_id, {}).get(player_id)
+        await self.disconnect(room_id, player_id)
+        if ws:
+            try:
+                await ws.close(code=1000)
+            except Exception:
+                pass
+        if not self.connections.get(room_id) or game.phase not in {"playing", "reveal"}:
+            return
+        outcome = self._outcome_by_absence(game, player_id, name)
+        if outcome:
+            self._cancel_disconnect_resolution(room_id, player_id)
+            await self._end_game(room_id, game, outcome)
 
     async def _h_reorder(self, room_id, player_id, game, msg):
         """Reordena jugadores en el lobby via drag & drop."""
@@ -1074,7 +1167,6 @@ class GameManager:
             return await self._send(room_id, player_id,
                                     {"type": "error", "message": "No es tu turno"})
         elapsed = time.monotonic() - self.turn_started_at.get(room_id, time.monotonic())
-        self._cancel_turn_timeout(room_id)
         try:
             bid = Bid(
                 quantity=int(msg["quantity"]),
@@ -1097,6 +1189,7 @@ class GameManager:
                                     {"type": "error",
                                      "message": "La apuesta debe ser mayor a la anterior"})
 
+        self._cancel_turn_timeout(room_id)
         game.current_bid = bid
         game.last_paso = None  # la apuesta reemplaza al paso como acción activa
         game.bid_history.append(bid)
@@ -1133,10 +1226,10 @@ class GameManager:
         if game.current_player_id() != player_id:
             return await self._send(room_id, player_id,
                                     {"type": "error", "message": "No es tu turno"})
-        self._cancel_turn_timeout(room_id)
         if player_id in game.passed_players:
             return await self._send(room_id, player_id,
                                     {"type": "error", "message": "Ya pasaste en esta ronda"})
+        self._cancel_turn_timeout(room_id)
 
         game.passed_players.add(player_id)
         game.last_paso = {"player_id": player_id, "player_name": game.players[player_id].name}
@@ -1155,7 +1248,6 @@ class GameManager:
     async def _h_dudo(self, room_id, player_id, game, msg):
         if game.phase != "playing":
             return
-        self._cancel_turn_timeout(room_id)
 
         action = DudoAction(game, player_id, self._rules_engine(game))
         error = action.validate()
@@ -1181,7 +1273,11 @@ class GameManager:
             # Fantasma exitoso: contar intento para próximo cooldown progresivo
             game.ghost_failures[player_id] = game.ghost_failures.get(player_id, 0) + 1
 
+        self._cancel_turn_timeout(room_id)
+        record_challenge(game, result)
         action.apply(result)
+        # Desde aquí nadie puede actuar hasta la ronda siguiente.
+        game.phase = "reveal"
 
         # Actualizar racha del retador
         if isinstance(result, DudoPasoResult):
@@ -1261,7 +1357,6 @@ class GameManager:
     async def _h_calzo(self, room_id, player_id, game, msg):
         if game.phase != "playing":
             return
-        self._cancel_turn_timeout(room_id)
 
         action = CalzoAction(game, player_id, self._rules_engine(game))
         error = action.validate()
@@ -1284,7 +1379,11 @@ class GameManager:
         if result.is_ghost:
             game.ghost_failures[player_id] = game.ghost_failures.get(player_id, 0) + 1
 
+        self._cancel_turn_timeout(room_id)
+        record_challenge(game, result)
         action.apply(result)
+        # Desde aquí nadie puede actuar hasta la ronda siguiente.
+        game.phase = "reveal"
 
         # Actualizar racha del retador
         self._update_streak(game, result.challenger_id, result.exact)
@@ -1447,8 +1546,10 @@ class GameManager:
         game.phase = "playing"
         game.round_number = 1
         for player in game.players.values():
-            player.dice_count = 5
+            player.dice_count = game.rules.initial_dice
             player.ready = False
+            player.selected_bid = None
+        game.reset_match_stats()
         game.initial_total_dice = game.total_dice()
         game.roll_all_dice()
         game.current_bid = None
@@ -1475,6 +1576,8 @@ class GameManager:
         await self._persist_room_state(room_id)
 
     async def _apply_loss(self, room_id: str, game: Game, loser_id: str):
+        if loser_id not in game.players:  # expulsado mientras se resolvía
+            return await self._new_round(room_id, game, loser_id)
         game.players[loser_id].dice_count -= 1
 
         if game.players[loser_id].dice_count <= 0:
@@ -1499,15 +1602,36 @@ class GameManager:
         if outcome:
             return await self._end_game(room_id, game, outcome)
 
-        active = game.active_players()
-        next_first = loser_id if game.players[loser_id].dice_count > 0 else active[0]
-        await self._new_round(room_id, game, next_first)
+        # _prepare_round elige al siguiente si el perdedor quedó eliminado.
+        await self._new_round(room_id, game, loser_id)
 
     async def _new_round(self, room_id: str, game: Game, first_player_id: str):
         game.phase = "reveal"
+        game.next_first_player = first_player_id
+        finished_round = game.round_number
         self._cancel_turn_timeout(room_id)
         await asyncio.sleep(REVEAL_SECONDS)
 
+        # Durante la espera la partida pudo terminar (abandono) o la sala limpiarse.
+        if (self.games.get(room_id) is not game or game.phase != "reveal"
+                or game.round_number != finished_round):
+            return
+        self._prepare_round(game, game.next_first_player)
+
+        await self._broadcast(room_id, {
+            "type": "new_round",
+            "round_number": game.round_number,
+        })
+        await self._send_dice(room_id, game)
+        await self._announce_turn(room_id, game)
+        await self._persist_room_state(room_id)
+
+    @staticmethod
+    def _prepare_round(game: Game, first_player_id: str) -> None:
+        """Deja el juego listo para una ronda nueva que abre `first_player_id`, o el
+        siguiente en el sentido de la ronda si ya no está activo."""
+        if first_player_id not in game.active_players():
+            first_player_id = game.next_active_after(first_player_id)
         game.phase = "playing"
         game.round_number += 1
         game.current_bid = None
@@ -1520,14 +1644,7 @@ class GameManager:
         game.roll_all_dice()
         game.set_current_player(first_player_id)
         game.round_first_player = first_player_id
-
-        await self._broadcast(room_id, {
-            "type": "new_round",
-            "round_number": game.round_number,
-        })
-        await self._send_dice(room_id, game)
-        await self._announce_turn(room_id, game)
-        await self._persist_room_state(room_id)
+        game.next_first_player = ""
 
     async def _end_game(self, room_id: str, game: Game, outcome):
         game.phase = "lobby"
@@ -1573,6 +1690,8 @@ class GameManager:
             "reveal_seconds": REVEAL_SECONDS,
             "standings": standings,
             "player_stats": player_stats,
+            "highlights": build_highlights(game),
+            "titles": build_titles(game),
         }
         if outcome.kind == "winner":
             payload.update({"winner_id": outcome.player_id, "winner_name": outcome.player_name})
@@ -1589,7 +1708,7 @@ class GameManager:
             if not player.is_bot:
                 player.ready = False
             player.dice = []
-            player.dice_count = 5
+            player.dice_count = game.rules.initial_dice
         game.current_bid = None
         game.bid_history = []
         game.round_number = 0
@@ -1598,17 +1717,7 @@ class GameManager:
         game.best_streaks = {}
         game.ghost_failures = {}
         game.ghost_cooldown = {}
-        game.pasos_count = {}
-        game.dudos_count = {}
-        game.dudos_won = {}
-        game.calzos_count = {}
-        game.calzos_hit = {}
-        game.gavilanes_won = {}
-        game.gavilanes_lost = {}
-        game.ghost_revivals = {}
-        game.dice_lost = {}
-        game.dice_taken = {}
-        game.hardest_dudo = {}
+        game.reset_match_stats()
         await self._delete_room_state(room_id)
 
     async def _persist_game_result(
@@ -2024,6 +2133,7 @@ class GameManager:
                 self.admin_sessions.pop(room_id, None)
                 self.client_anon_ids.pop(room_id, None)
                 self.paused_rooms.discard(room_id)
+                self.turn_started_at.pop(room_id, None)
                 asyncio.create_task(self._delete_room_state(room_id))
                 log.info("[room] %s limpiada tras gracia de desconexión", room_id)
             except asyncio.CancelledError:
@@ -2054,12 +2164,15 @@ class GameManager:
             try:
                 await asyncio.sleep(DISCONNECT_GRACE_SECONDS)
                 game = self.games.get(room_id)
+                while game and game.phase == "reveal":
+                    await asyncio.sleep(1)
+                    game = self.games.get(room_id)
                 if not game or game.phase != "playing":
                     return
                 player = game.players.get(player_id)
                 if not player or player.connected:
                     return
-                outcome = self._rules_engine(game).resolve_outcome(game, player_id)
+                outcome = self._outcome_by_absence(game, player_id, player.name)
                 if outcome:
                     await self._end_game(room_id, game, outcome)
             except asyncio.CancelledError:
@@ -2068,6 +2181,50 @@ class GameManager:
                 self.disconnect_resolution_tasks.pop((room_id, player_id), None)
 
         self.disconnect_resolution_tasks[(room_id, player_id)] = asyncio.create_task(_runner())
+
+    @staticmethod
+    def _outcome_by_absence(game: Game, absent_id: str, absent_name: str) -> GameOutcome | None:
+        """Resultado si tras una expulsión o abandono queda un solo jugador en la mesa."""
+        winner_id = game.get_winner()
+        if not winner_id:
+            return None
+        if game.rules.elimination_mode == "loser":
+            return GameOutcome(kind="loser", player_id=absent_id, player_name=absent_name)
+        return GameOutcome(kind="winner", player_id=winner_id,
+                           player_name=game.players[winner_id].name)
+
+    def _schedule_absence_sweep(self, room_id: str):
+        """Marca como desconectados a los jugadores sin conexión real que no vuelvan.
+
+        Al reiniciar el servidor, o si se cae toda la sala, todos siguen figurando
+        conectados. Sin esto, quien vuelve queda esperando el turno de alguien que no está.
+        """
+        if room_id in self.absence_sweep_tasks:
+            return
+
+        async def _runner():
+            try:
+                await asyncio.sleep(_ABSENCE_SWEEP_SECONDS)
+                game = self.games.get(room_id)
+                if not game or not self.connections.get(room_id):
+                    return
+                missing = [
+                    pid for pid, p in game.players.items()
+                    if p.connected and not p.is_bot and pid not in self.connections[room_id]
+                ]
+                for pid in missing:
+                    # Pudo volver mientras se avisaba la salida de otro.
+                    if pid not in self.connections.get(room_id, {}):
+                        await self.disconnect(room_id, pid)
+                # Los que ya estaban desconectados al reiniciar perdieron su plazo de abandono.
+                if game.phase in {"playing", "reveal"}:
+                    for pid, p in game.players.items():
+                        if not p.connected and (room_id, pid) not in self.disconnect_resolution_tasks:
+                            self._schedule_disconnect_resolution(room_id, pid)
+            finally:
+                self.absence_sweep_tasks.pop(room_id, None)
+
+        self.absence_sweep_tasks[room_id] = asyncio.create_task(_runner())
 
     def _schedule_turn_timeout(self, room_id: str, game: Game):
         self._cancel_turn_timeout(room_id)
@@ -2506,7 +2663,6 @@ class GameManager:
             if game.current_bid is None and game.last_paso is None:
                 action = "bid"  # fallback
             else:
-                self._cancel_turn_timeout(room_id)
                 await self._h_dudo(room_id, bot_id, game, {})
                 return
 
@@ -2514,13 +2670,11 @@ class GameManager:
             if game.current_bid is None or game.current_bid.player_id == bot_id:
                 action = "bid"  # fallback
             else:
-                self._cancel_turn_timeout(room_id)
                 await self._h_calzo(room_id, bot_id, game, {})
                 return
 
         if action == "paso":
             if game.current_bid is not None and bot_id not in game.passed_players:
-                self._cancel_turn_timeout(room_id)
                 await self._h_paso(room_id, bot_id, game, {})
                 await self._maybe_bot_chat(room_id, bot_id, "paso")
                 return
@@ -2530,7 +2684,6 @@ class GameManager:
         if action == "bid":
             qty = decision.get("quantity", 1)
             face = decision.get("face", 2)
-            self._cancel_turn_timeout(room_id)
             await self._h_bid(room_id, bot_id, game, {"quantity": qty, "face": face})
             await self._maybe_bot_chat(room_id, bot_id, "bid")
 
@@ -2635,7 +2788,7 @@ class GameManager:
             delta = msg.get("delta", 0)
             if not isinstance(delta, int):
                 return
-            new_count = max(0, min(5, player.dice_count + delta))
+            new_count = max(0, min(game.max_dice, player.dice_count + delta))
             old_count = player.dice_count
             player.dice_count = new_count
             diff = new_count - old_count
@@ -2650,7 +2803,7 @@ class GameManager:
             dice = msg.get("dice")
             if not isinstance(dice, list):
                 return
-            dice = [int(d) for d in dice if isinstance(d, (int, float)) and 1 <= int(d) <= 6][:5]
+            dice = [int(d) for d in dice if isinstance(d, (int, float)) and 1 <= int(d) <= 6][:game.max_dice]
             player.dice = dice
             player.dice_count = len(dice)
 
