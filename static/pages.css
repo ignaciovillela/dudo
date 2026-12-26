@@ -31,3 +31,5 @@
 dl { margin: 10px 0 20px; }
 dt { font-weight: 600; color: var(--gold); margin-top: 14px; }
 dd { margin: 2px 0 0; }
+/* En pantallas angostas la tabla se desplaza dentro de su caja, no la página entera. */
+@media (max-width: 520px) { table { display: block; overflow-x: auto; } h1 { overflow-wrap: anywhere; } }

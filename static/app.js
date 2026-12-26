@@ -1613,7 +1613,10 @@ function connect(roomId) {
     clearTimeout(S.reconnectTimer);
     S.reconnectTimer = null;
   }
-  S.ws = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(roomId)}`);
+  if (S.ws) dropSocket(S.ws);
+  const ws = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(roomId)}`);
+  S.ws = ws;
+  startHeartbeat();
 
   S.ws.onopen = () => {
     if (S.reconnectAttempt > 0) {
@@ -1625,6 +1628,7 @@ function connect(roomId) {
     log('Conectado al servidor', 'system');
   };
   S.ws.onclose = () => {
+    stopHeartbeat();
     log('Desconectado', 'system');
     if (!S.manualClose && S.roomId) {
       scheduleReconnect();
@@ -1633,7 +1637,50 @@ function connect(roomId) {
     showToast('Conexión cerrada', true);
   };
   S.ws.onerror   = () => showToast('Error de conexión', true);
-  S.ws.onmessage = (e) => handleMsg(JSON.parse(e.data));
+  S.ws.onmessage = (e) => {
+    Heartbeat.lastSeen = Date.now();
+    const msg = JSON.parse(e.data);
+    if (msg.type !== 'pong') handleMsg(msg);
+  };
+}
+
+// ── Latido ──
+// Al bloquear el teléfono o cambiar de red, el socket puede morir sin que el navegador
+// avise: sigue "abierto" y las jugadas se pierden. Un ping sin respuesta lo delata.
+const HEARTBEAT_MS = 10000;
+const PONG_TIMEOUT_MS = 5000;
+const Heartbeat = { interval: null, timeout: null, lastSeen: 0 };
+
+function startHeartbeat() {
+  stopHeartbeat();
+  Heartbeat.interval = setInterval(probeConnection, HEARTBEAT_MS);
+}
+
+function stopHeartbeat() {
+  clearInterval(Heartbeat.interval);
+  clearTimeout(Heartbeat.timeout);
+  Heartbeat.interval = Heartbeat.timeout = null;
+}
+
+function probeConnection() {
+  const ws = S.ws;
+  if (!ws || ws.readyState === WebSocket.CLOSED || Heartbeat.timeout) return;
+  const askedAt = Date.now();
+  send({ type: 'ping' });
+  Heartbeat.timeout = setTimeout(() => {
+    Heartbeat.timeout = null;
+    if (S.ws !== ws || Heartbeat.lastSeen >= askedAt) return;
+    // Cerrar un socket muerto puede tardar minutos en avisar: se suelta y se reconecta ya.
+    stopHeartbeat();
+    dropSocket(ws);
+    log('Conexión perdida', 'system');
+    if (!S.manualClose && S.roomId) scheduleReconnect();
+  }, PONG_TIMEOUT_MS);
+}
+
+function dropSocket(ws) {
+  ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null;
+  try { ws.close(); } catch (_) {}
 }
 
 function scheduleReconnect() {
@@ -1658,7 +1705,8 @@ function scheduleReconnect() {
 
 // Al volver a la pestaña o recuperar internet, reintentar ya en vez de esperar el turno.
 function reconnectNow() {
-  if (!S.reconnectTimer || !S.roomId) return;
+  if (!S.roomId) return;
+  if (!S.reconnectTimer) { probeConnection(); return; }
   clearTimeout(S.reconnectTimer);
   S.reconnectTimer = null;
   connect(S.roomId);

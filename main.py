@@ -547,6 +547,10 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
                 continue
             if not isinstance(message, dict):
                 continue
+            if message.get("type") == "ping":
+                # Latido: le permite al cliente notar que su conexión murió en silencio.
+                await websocket.send_text('{"type": "pong"}')
+                continue
             current_player_id = manager.resolve_player_id(room_id, websocket) or session_player_id
             handling = _handle_ws_message(room_id, current_player_id, message)
             if message.get("type") in ("dudo", "calzo"):

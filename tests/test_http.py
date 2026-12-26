@@ -43,3 +43,10 @@ def test_home_versions_every_own_asset(client):
     assets = re.findall(r'(?:src|href)="(/static/[^"]+\.(?:js|css)[^"]*)"', html)
     assert len(assets) >= 4
     assert all("?v=" in a for a in assets), assets
+
+
+def test_heartbeat_is_answered(client):
+    with client.websocket_connect("/ws/latido") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}

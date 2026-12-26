@@ -4192,6 +4192,8 @@ input.input-error {
   .notif-toggle { bottom: auto; top: 12px; left: 48px; }
   .audio-manager-toggle { bottom: auto; top: 12px; left: 86px; }
   .voice-toggle { bottom: auto; top: 12px; left: 124px; }
+  /* El lobby empieza (y se desplaza) por debajo de esos botones, para que no lo tapen. */
+  #lobby-screen { border-top: 48px solid transparent; }
 
   /* ── Elementos no esenciales: ocultar para ganar espacio ── */
   #current-bid-prob { display: block; font-size: 0.65rem; }
@@ -4331,8 +4333,8 @@ input.input-error {
 
   /* action-row1: misma fila */
   .action-row1 { flex-direction: row; align-items: center; gap: 4px; }
-  #btn-bid  { flex: 2 1 0; }
-  #btn-paso { flex: 1 1 0; }
+  #btn-bid  { flex: 2 1 0; min-width: 0; padding: 9px 4px; font-size: 0.8rem; }
+  #btn-paso { flex: 1 1 0; min-width: 0; padding: 9px 4px; font-size: 0.72rem; }
   #bid-prob { flex: 0 0 auto; font-size: 0.6rem; padding: 2px 5px; margin: 0; }
   .action-row2 { gap: 4px; }
 
@@ -4377,8 +4379,12 @@ input.input-error {
   .die.die-lg { width: 46px; height: 46px; padding: 6px; }
 
   /* Apuesta actual en mesa: compactar */
-  .bid-area { padding: 10px 22px; min-width: 150px; min-height: 60px; }
-  .bv-qty   { font-size: 1.8rem; }
+  .bid-area { flex-direction: row; gap: 10px; padding: 5px 16px; min-width: 150px; min-height: 48px; border-radius: 14px; }
+  .bv-qty   { font-size: 1.6rem; }
+  .bid-area .die.die-lg { width: 38px; height: 38px; }
+  .bid-area .current-bid-prob { margin-top: 0; }
+  /* Más arriba y junto: en esta altura la apuesta quedaba encima de tus dados. */
+  .table-center { top: 41%; gap: 8px; }
 
   /* Mi área más compacta */
   .my-area      { bottom: 5px; padding: 5px 10px 7px; gap: 4px; }
@@ -4390,8 +4396,11 @@ input.input-error {
   .turn-banner.my-turn { font-size: 0.95rem; }
 
   /* Stats compact */
-  .panel-stats { padding: 6px 10px; }
+  .panel-stats { padding: 6px 4px; }
   .stat-val    { font-size: 1rem; }
+  /* El cambio 2D/3D ya está en la esquina de la mesa: así cabe "Salir". */
+  .panel-stats #btn-table3d,
+  .panel-stats #btn-table3d + .stat-divider { display: none !important; }
 }
 
 /* ══════════════════════════  MANUAL INTERACTIVO  ══════════════════════════ */
