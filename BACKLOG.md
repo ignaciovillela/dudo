@@ -31,6 +31,10 @@ Al implementar una mejora, eliminarla de este backlog y registrarla en `CHANGELO
 
 Referencia completa en `CHANGELOG.md`.
 
+- #23, #30, #31, #32, #34: momentos de la partida (mentira, dudo, calzo y regreso fantasma) en el fin de partida.
+- #33: títulos de fin de partida.
+- #29: dados iniciales configurables (3 a 6).
+- #8: estado de carga al unirse a una sala.
 - URL compartible por `?sala=codigo`.
 - Transferencia automática de anfitrión.
 - Reconexión automática con backoff.
@@ -66,62 +70,11 @@ Referencia completa en `CHANGELOG.md`.
 
 ## 🔴 Alta prioridad
 
-### 30. Highlight: Mayor mentira sobrevivida
-**Por qué:** captura las jugadas más absurdamente improbables que aun así no fueron castigadas; genera historias memorables al final de la partida.
-- Alcance técnico: backend + frontend.
-- Archivos principales: `game/manager.py`, `static/app.js`, `static/index.html`.
-- Dificultad estimada: `Media`.
-- Riesgo de implementación: `Bajo`.
-- Dependencias: #23.
-- Criterio de término: el resumen final muestra la apuesta sobrevivida con menor probabilidad estimada (jugador, ronda, probabilidad).
-
-### 31. Highlight: Dudo más heroico
-**Por qué:** identifica el Dudo correcto más “arriesgado” y lo convierte en un momento destacado.
-- Alcance técnico: backend + frontend.
-- Archivos principales: `game/manager.py`, `static/app.js`, `static/index.html`.
-- Dificultad estimada: `Media`.
-- Riesgo de implementación: `Bajo`.
-- Dependencias: #23.
-- Criterio de término: el sistema identifica el Dudo correcto realizado sobre la apuesta con mayor probabilidad de ser cierta y lo muestra en el resumen final.
-
-### 32. Highlight: Calzo legendario
-**Por qué:** los Calzos correctos de baja probabilidad son de los momentos más espectaculares del juego.
-- Alcance técnico: backend + frontend.
-- Archivos principales: `game/manager.py`, `static/app.js`, `static/index.html`.
-- Dificultad estimada: `Media`.
-- Riesgo de implementación: `Bajo`.
-- Dependencias: #23.
-- Criterio de término: el resumen final incluye el Calzo exitoso con menor probabilidad estimada.
+_Sin pendientes._
 
 ---
 
 ## 🟡 Prioridad media
-
-### 8. UX: indicador de carga al unirse a una sala [revisar si es necesario, podría ser que el proceso de unirse es tan rápido que no vale la pena]
-**Por qué:** entre hacer click en "Unirse" y recibir la respuesta `joined` del servidor, la UI no da ningún feedback. En conexiones lentas el usuario no sabe si algo está pasando.
-- Alcance técnico: frontend.
-- Archivos principales: `static/app.js`, `static/index.html`, `static/style.css`.
-- Dificultad estimada: `Baja`.
-- Riesgo de implementación: `Bajo`.
-- Criterio de término: el botón "Unirse" muestra un estado de carga (texto o spinner) desde el click hasta recibir `joined` o error; se deshabilita para evitar doble envío.
-
-### 23. Highlights de partida
-**Por qué:** al terminar la partida, mostrar los momentos más destacados (el bluff más arriesgado, el dudo más preciso, la apuesta más alta) genera conversación y replayability social.
-- Alcance técnico: backend + frontend.
-- Archivos principales: `game/manager.py`, `static/app.js`, `static/index.html`.
-- Dificultad estimada: `Alta`.
-- Riesgo de implementación: `Medio`.
-- Dependencias: #17 (clasificación final; comparten el overlay de game over).
-- Criterio de término: el backend registra eventos destacados durante la partida (apuesta más alta, calzo exacto, dudo más ajustado, bluff más audaz); el payload `game_over` incluye una lista de highlights; el overlay de fin de partida muestra una sección "Momentos de la partida" con estos eventos.
-
-### 33. Sistema de títulos de fin de partida
-**Por qué:** añade identidad narrativa a cada partida sin afectar reglas; convierte estadísticas en “personajes”.
-- Alcance técnico: backend + frontend.
-- Archivos principales: `game/manager.py`, `static/app.js`, `static/index.html`.
-- Dificultad estimada: `Media`.
-- Riesgo de implementación: `Bajo`.
-- Dependencias: #30, #31, #32.
-- Criterio de término: el game over incluye entre 3 y 8 títulos generados dinámicamente según estadísticas de la partida (ej. Kamikaze, Mentiroso Profesional, Rey del Reloj, etc.).
 
 ### 35. Estadísticas absurdas acumuladas (perfil del jugador)
 **Por qué:** permite persistencia de récords raros entre partidas, aumentando engagement a largo plazo.
@@ -129,7 +82,7 @@ Referencia completa en `CHANGELOG.md`.
 - Archivos principales: sistema de perfil/estadísticas persistentes.
 - Dificultad estimada: `Alta`.
 - Riesgo de implementación: `Medio`.
-- Dependencias: #33.
+- Nota: `game/highlights.py` ya calcula mentira, dudo, calzo y regreso de cada partida; falta guardarlos por jugador.
 - Criterio de término: el perfil del jugador almacena récords históricos como mayor mentira sobrevivida, mejor Dudo heroico, mejor Calzo legendario, mayor tiempo muerto antes de revivir, etc.
 
 ---
@@ -152,31 +105,11 @@ Referencia completa en `CHANGELOG.md`.
 - Riesgo de implementación: `Medio`.
 - Criterio de término: existe una opción `Obligo` (o `palifico`) en `RuleConfig`; cuando está activo y un jugador tiene exactamente 1 dado (solo la primera vez de cada jugador), el backend usa un conteo sin comodines, la pinta (cara del dado) no se puede cambiar salvo por otro jugador con un dado; el frontend indica visualmente que la ronda es Obligada.
 
-### 29. Variante: dados iniciales configurables
-**Por qué:** el conteo inicial de 5 dados está hardcodeado. Partidas con 3 o 4 dados son más rápidas; con 6 son más largas. Es una variante común para controlar la duración.
-- Alcance técnico: backend + frontend.
-- Archivos principales: `game/models.py`, `game/manager.py` (`_begin_game`), `game/rules/`, `static/index.html`, `static/app.js`.
-- Dificultad estimada: `Media`.
-- Riesgo de implementación: `Medio`.
-- Criterio de término: el anfitrión puede elegir entre 3, 4, 5 o 6 dados iniciales desde el panel de reglas del lobby; el backend usa ese valor al iniciar la partida y lo incluye en el payload de `game_started`.
-
-### 34. Highlight: Regresado de la muerte (Gavilán Fantasma)
-**Por qué:** hace visible una de tus mecánicas más únicas, dándole valor narrativo en el cierre de partida.
-- Alcance técnico: backend + frontend.
-- Archivos principales: `game/manager.py`, `static/app.js`, `static/index.html`.
-- Dificultad estimada: `Baja`.
-- Riesgo de implementación: `Bajo`.
-- Dependencias: #23.
-- Criterio de término: el resumen final destaca al jugador que más tiempo estuvo eliminado antes de volver mediante Gavilán Fantasma.
-
 ---
 
 ## Resumen
 
 | # | Mejora | Archivos afectados | Dificultad | Riesgo | Impacto |
 |---|--------|--------------------|------------|--------|---------|
-| 8 | UX: indicador de carga al unirse | `app.js`, `index.html`, `style.css` | Baja | Bajo | Medio |
-| 23 | Highlights de partida | `manager.py`, `app.js`, `index.html` | Alta | Medio | Medio |
 | 26 | Confirmación en acción "Dudo" | `app.js`, `index.html`, `style.css` | Baja | Bajo | Bajo |
 | 27 | Variante: ronda Palifico | `models.py`, `rules/`, `app.js`, `index.html` | Media | Medio | Bajo |
-| 29 | Variante: dados iniciales configurables | `models.py`, `manager.py`, `index.html`, `app.js` | Media | Medio | Bajo |

@@ -286,7 +286,7 @@ class BotStrategy(ABC):
             return 0.5  # desconocido
 
         dice_count = passer.dice_count
-        if dice_count < 5:
+        if dice_count != 5:
             # Con menos de 5 dados es imposible pasar legítimamente
             return 1.0
 
@@ -420,7 +420,7 @@ class BotStrategy(ABC):
             return False
         prob = self.prob_bid_holds_bayesian(game, game.current_bid, bot_id)
         dice_count = game.players[bot_id].dice_count
-        if dice_count >= 5:
+        if dice_count >= game.max_dice:
             # Sin recuperación: solo apuestas casi imposibles, muy raramente
             return prob < 0.08 and random.random() < 0.08
         if prob >= self.GAVILAN_LIVE_DUDO_MAX:
@@ -737,7 +737,7 @@ class HardBot(BotStrategy):
                     and game.current_bid.player_id != bot_id):
                 prob = self.prob_bid_holds_bayesian(game, game.current_bid, bot_id)
                 dice_count = game.players[bot_id].dice_count
-                if dice_count >= 5:
+                if dice_count >= game.max_dice:
                     # Sin recuperación: solo apuestas muy improbables, raramente
                     if prob < self.DUDO_THRESHOLD and random.random() < 0.10:
                         return {"action": "dudo", "gavilan": True}
@@ -1181,7 +1181,7 @@ class VeryHardBot(BotStrategy):
             if game.current_player_id() != bot_id:
                 if (bid.player_id != bot_id
                         and self._gavilan_allowed(game, bot_id)):
-                    if dice_count >= 5:
+                    if dice_count >= game.max_dice:
                         # Sin recuperación: solo apuestas muy improbables y raramente
                         if prob < self.DUDO_THRESHOLD_BASE and random.random() < 0.15:
                             return {"action": "dudo", "gavilan": True}
@@ -1194,7 +1194,7 @@ class VeryHardBot(BotStrategy):
 
             # Calzo — umbral más bajo si puede recuperar dado
             is_off_turn   = game.current_player_id() != bot_id
-            can_recover   = dice_count < 5 and (
+            can_recover   = dice_count < game.max_dice and (
                 game.rules.calzo_recovers_on_turn
                 or (is_off_turn and game.rules.allow_gavilan)
             )
@@ -1391,7 +1391,7 @@ class VeryHardBot(BotStrategy):
         4. Sin historial suficiente → usa la base.
         """
         passer = game.players.get(passer_id)
-        if passer and passer.dice_count < 5:
+        if passer and passer.dice_count != 5:
             return 1.0  # físicamente imposible → siempre duda
 
         key   = self._stable_id(game, passer_id)
@@ -1511,7 +1511,7 @@ class VeryHardBot(BotStrategy):
 
     def _try_gavilan(self, game: "Game", bot_id: str,
                      own_dice: list, dice_count: int, prob: float) -> bool:
-        if dice_count >= 5:
+        if dice_count >= game.max_dice:
             # Sin posibilidad de recuperar: umbral muy exigente
             threshold = self.GAVILAN_PROB_MIN_5DICE
             gate      = self.GAVILAN_RAND_5DICE
@@ -2054,7 +2054,7 @@ class ExpertBot(VeryHardBot):
             if game.current_player_id() != bot_id:
                 if (bid.player_id != bot_id
                         and self._gavilan_allowed(game, bot_id)):
-                    if dice_count >= 5:
+                    if dice_count >= game.max_dice:
                         if prob < self.DUDO_THRESHOLD_BASE and random.random() < 0.15:
                             return {"action": "dudo", "gavilan": True}
                     else:
@@ -2065,7 +2065,7 @@ class ExpertBot(VeryHardBot):
 
             # Calzo — umbral más bajo si puede recuperar; evita calzar a spammers
             is_off_turn      = game.current_player_id() != bot_id
-            can_recover      = dice_count < 5 and (
+            can_recover      = dice_count < game.max_dice and (
                 game.rules.calzo_recovers_on_turn
                 or (is_off_turn and game.rules.allow_gavilan)
             )

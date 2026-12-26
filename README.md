@@ -34,11 +34,12 @@ Dudo (del español "yo dudo") se juega en toda Sudamérica con distintos nombres
 
 - **Tiempo real** con WebSockets: salas con código o enlace de invitación, hasta 6 jugadores y espectadores.
 - **Bots de 5 niveles** (fácil, medio, difícil, muy difícil y experto): del azar puro a una IA con memoria de rondas, modelado de rivales y bluff.
-- **Reglas configurables por sala**: modo ganador o perdedor, Gavilán (dudar o calzar fuera de turno), calzo en turno, tiempo por turno y más. Reglas completas en [REGLAS.md](REGLAS.md).
+- **Reglas configurables por sala**: modo ganador o perdedor, Gavilán (dudar o calzar fuera de turno), calzo en turno, de 3 a 6 dados por jugador, tiempo por turno y más. Reglas completas en [REGLAS.md](REGLAS.md).
 - **Ayuda para aprender**: tutorial interactivo e indicador de probabilidad de la apuesta.
 - **Progresión**: niveles, XP, estadísticas, logros, avatares desbloqueables y rachas.
+- **Momentos y títulos** al terminar: la mayor mentira sobrevivida, el Dudo más heroico, el Calzo legendario y más.
 - **Extras**: frases rápidas, emojis lanzables, control por voz, notificaciones de turno y clips de audio cortos.
-- **Reconexión**: si se cae la conexión, puedes volver a la partida.
+- **Reconexión**: si se cae la conexión o recargas la página, vuelves a la partida.
 
 ## Stack
 

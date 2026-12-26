@@ -333,7 +333,11 @@
       this.camera.position.set(0, portrait ? 15 : 13, portrait ? 8 : 11);
       this.camera.lookAt(0, 0, 0);
       this.camera.updateProjectionMatrix();
+      // screenToGround usa matrixWorld, que si no recién se actualiza al dibujar:
+      // al girar el teléfono la mesa se calculaba con la cámara anterior.
+      this.camera.updateMatrixWorld();
       this._fitTable();
+      this._placeMyDice();
       if (this.snapshot) this._layout(this.snapshot, { instant: true });
       this.requestRender();
     }
@@ -472,8 +476,9 @@
         3: [[-0.55, 0.45], [0.55, 0.45], [0, -0.5]],
         4: [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]],
         5: [[-0.62, -0.62], [0.62, -0.62], [-0.62, 0.62], [0.62, 0.62], [0, 0]],
+        6: [[-1.1, -0.55], [0, -0.55], [1.1, -0.55], [-1.1, 0.55], [0, 0.55], [1.1, 0.55]],
       };
-      return (layouts[Math.min(5, Math.max(1, n))] || []).map(([x, z]) => [x * s, z * s]);
+      return (layouts[Math.min(6, Math.max(1, n))] || []).map(([x, z]) => [x * s, z * s]);
     }
 
     // ── Sincronización con el estado del juego ──
@@ -506,7 +511,7 @@
       };
       snap.seats.forEach((seat, idx) => {
         const hasCup = seat.diceCount > 0 || !!seat.revealed?.length;
-        const lostCount = Math.max(0, Math.min(5, seat.lost || 0));
+        const lostCount = Math.max(0, Math.min(6, seat.lost || 0));
         if (!hasCup && !lostCount) return;
         alive.add(seat.pid);
         let s = this.seats.get(seat.pid);
@@ -616,7 +621,7 @@
         this.myLost = { lostGroup: new this.T.Group(), lost: [] };
         this.myGroup.add(this.myLost.lostGroup);
       }
-      const myLost = snap.isSpectator ? 0 : Math.max(0, Math.min(5, snap.myLost || 0));
+      const myLost = snap.isSpectator ? 0 : Math.max(0, Math.min(6, snap.myLost || 0));
       this._setLostDice(this.myLost, myLost, L.oppDie);
       const rowHalf = mine.length ? ((mine.length - 1) / 2) * L.die * 1.32 + L.die / 2 : 0;
       this.myLost.lostGroup.position.set(mine.length ? rowHalf + L.oppDie * 2.4 : 0, 0, L.myZ);
@@ -626,8 +631,11 @@
       const L = this.layout;
       const n = this.myDice.length;
       const gap = L.die * 1.32;
+      // En vertical, 6 dados en una fila quedarían bajo las cartas vecinas: van en dos.
+      const cols = n > 5 && this.W < this.H ? Math.ceil(n / 2) : n;
       this.myDice.forEach((d, i) => {
-        d.position.set((i - (n - 1) / 2) * gap, 0, L.myZ);
+        const row = Math.floor(i / cols);
+        d.position.set((i % cols - (cols - 1) / 2) * gap, 0, L.myZ - row * gap);
       });
     }
 

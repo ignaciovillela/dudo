@@ -2,7 +2,7 @@
 
 ## Objetivo
 
-Ser el último jugador con dados. Cada jugador comienza con **5 dados**.
+Ser el último jugador con dados. Cada jugador comienza con **5 dados** (el anfitrión puede elegir entre 3 y 6).
 
 > El anfitrión puede personalizar reglas de la sala antes de iniciar.
 
@@ -35,6 +35,7 @@ Ser el último jugador con dados. Cada jugador comienza con **5 dados**.
 - **Permitir Gavilán**: habilita o deshabilita **dudar o calzar** fuera de turno.
 - **Calzo recupera en mi turno**: si está activo, un calzo correcto recupera dado incluso si quien calza era el jugador en turno.
 - **Obligado**: qué modalidades puede elegir quien obliga (ver [Obligado](#obligado)).
+- **Dados por jugador**: 3, 4, 5 (clásico) o 6. También es el máximo al recuperar dados.
 
 Las reglas se fijan en lobby y aplican a toda la partida.
 
@@ -128,6 +129,8 @@ Un paso es válido si los dados del jugador cumplen una de las siguientes condic
 - Todos iguales
 - Full (3 dados de un valor y 2 de otro)
 
+Solo se puede pasar de verdad con exactamente 5 dados; con otra cantidad el paso siempre es mentira.
+
 Los dados se evalúan por su valor real (los ases no son comodines).
 
 > El sistema no valida automáticamente el paso. Solo se verifica si es desafiado.
@@ -202,7 +205,7 @@ Se declara que la cantidad es exacta.
 
 | Resultado | Consecuencia |
 |----------|-------------|
-| Exacto | El calzador no pierde dado. Recuperación de dado según regla de sala (fuera de turno o también en turno, máx. 5) |
+| Exacto | El calzador no pierde dado. Recuperación de dado según regla de sala (fuera de turno o también en turno, hasta los dados iniciales) |
 | No exacto | El calzador pierde 1 dado |
 
 - El apostador nunca pierde dados en un calzo.
@@ -236,7 +239,7 @@ La primera vez que un jugador queda con un dado, **obliga**: la ronda siguiente 
 
   inicia la siguiente ronda.
 
-- Si ese jugador fue eliminado, comienza el siguiente jugador activo.
+- Si ese jugador fue eliminado, comienza el siguiente jugador activo en el sentido de la ronda.
 
 ---
 
