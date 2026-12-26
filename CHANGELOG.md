@@ -46,6 +46,10 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 - Quien aceptaba la revancha antes que el resto aparecía como no listo.
 - Un mensaje mal formado ya no desconecta al jugador.
 - Fin de partida en móvil: la tabla de posiciones podía quedar invisible. Y una partida nueva ya no muestra la probabilidad de la apuesta anterior.
+- Una conexión que moría en silencio (bloquear el teléfono, cambiar de wifi a datos) dejaba la partida congelada sin aviso. Ahora se detecta con un latido y se reconecta sola.
+- Móvil horizontal: la apuesta tapaba tus dados, y "Salir" y el porcentaje quedaban fuera de la pantalla.
+- Guías de estrategia y Perudo: en teléfonos angostos la página se desplazaba hacia el lado.
+- Lobby en móvil: los botones de sonido, avisos y voz tapaban el título de la sala.
 - Mesa 3D: al girar el teléfono o cambiar el tamaño de la ventana, la mesa quedaba corrida.
 - Lobby: secciones pegadas entre sí y botón "Espectador" cortado.
 
