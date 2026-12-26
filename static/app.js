@@ -243,7 +243,10 @@ const S = {
   _lastDudoAt: 0,                // timestamp del último dudo/calzo
 };
 
-const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
+// Después del último valor se sigue reintentando a ese ritmo: el servidor guarda el
+// asiento varios minutos, así que rendirse antes solo hace perder la partida.
+const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
+const JOIN_TIMEOUT_MS = 10000;
 const BASE_TITLE = document.title || 'Dudo';
 const TURN_ALERT_TITLE = '⚡ ¡TU TURNO! — Dudo';
 const TURN_IDLE_TITLE = 'Dudo';
@@ -368,6 +371,7 @@ const DEFAULT_RULES = {
   allow_throwable_emojis: true,
   bot_chat_enabled: true,
   allow_ghost_gavilan: false,
+  initial_dice: 5,
 };
 
 // Fuente de verdad: /static/face_names.json (compartido con el servidor)
@@ -805,6 +809,21 @@ function loadSession() {
 
 function clearSession() {
   try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch (_) {}
+  setTabRoom(null);
+}
+
+// Sala abierta en esta pestaña: sobrevive a una recarga, pero no a cerrar la pestaña.
+const TAB_ROOM_KEY = 'dudoTabRoom';
+
+function setTabRoom(room) {
+  try {
+    if (room) sessionStorage.setItem(TAB_ROOM_KEY, room);
+    else sessionStorage.removeItem(TAB_ROOM_KEY);
+  } catch (_) {}
+}
+
+function getTabRoom() {
+  try { return sessionStorage.getItem(TAB_ROOM_KEY); } catch (_) { return null; }
 }
 
 /**
@@ -1612,21 +1631,58 @@ function connect(roomId) {
 function scheduleReconnect() {
   if (S.reconnectTimer) return;
 
-  if (S.reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
-    showReconnectBanner('No se pudo reconectar. Recarga la pagina.', true);
-    showToast('No se pudo reconectar', true);
-    return;
-  }
-
-  const attempt = S.reconnectAttempt + 1;
-  const delay = RECONNECT_DELAYS_MS[S.reconnectAttempt];
-  S.reconnectAttempt = attempt;
-  showReconnectBanner(`Reconectando... intento ${attempt}/${RECONNECT_DELAYS_MS.length}`);
+  const step = Math.min(S.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1);
+  const delay = RECONNECT_DELAYS_MS[step];
+  S.reconnectAttempt += 1;
+  const struggling = S.reconnectAttempt >= RECONNECT_DELAYS_MS.length;
+  showReconnectBanner(
+    navigator.onLine === false ? 'Sin internet. Volverás a la partida apenas haya conexión.'
+      : struggling ? 'Cuesta reconectar. Seguimos intentando…'
+      : 'Reconectando…',
+    struggling,
+  );
 
   S.reconnectTimer = setTimeout(() => {
     S.reconnectTimer = null;
     connect(S.roomId);
   }, delay);
+}
+
+// Al volver a la pestaña o recuperar internet, reintentar ya en vez de esperar el turno.
+function reconnectNow() {
+  if (!S.reconnectTimer || !S.roomId) return;
+  clearTimeout(S.reconnectTimer);
+  S.reconnectTimer = null;
+  connect(S.roomId);
+}
+
+// ── Estado "entrando a la sala" (desde el click hasta que el servidor responde) ──
+let _joinTimer = null;
+
+function setJoining(on) {
+  if (_joinTimer) { clearTimeout(_joinTimer); _joinTimer = null; }
+  const form = document.getElementById('lobby-form');
+  if (!form) return;
+  form.classList.toggle('is-joining', on);
+  form.setAttribute('aria-busy', String(on));
+  form.querySelectorAll('.btn-join-main, .btn-join-secondary').forEach(btn => { btn.disabled = on; });
+  if (!on) return;
+  _joinTimer = setTimeout(() => {
+    abandonJoin();
+    showToast('El servidor no responde. Intenta de nuevo.', true);
+  }, JOIN_TIMEOUT_MS);
+}
+
+function abandonJoin() {
+  S.manualClose = true;
+  if (S.reconnectTimer) { clearTimeout(S.reconnectTimer); S.reconnectTimer = null; }
+  if (S.ws) { S.ws.onclose = null; S.ws.close(); }
+  S.roomId = '';
+  S.practiceBots = 0;
+  setTabRoom(null);
+  S.reconnectAttempt = 0;
+  hideReconnectBanner();
+  setJoining(false);
 }
 
 function showReconnectBanner(text, isError = false) {
@@ -1691,6 +1747,10 @@ function handleMsg(msg) {
     ghost_failed:       onGhostFailed,
   };
   const fn = H[msg.type];
+  if (msg.type === 'joined' || msg.type === 'reconnected' || msg.type === 'joined_spectator') {
+    setJoining(false);
+    setTabRoom(S.roomId);
+  }
   if (fn) fn(msg);
 }
 
@@ -1720,6 +1780,13 @@ function onConnected(msg) {
 
 function onJoined(msg) {
   S.isSpectator = false;
+  // Siempre se entra al lobby: descartar lo que quede de una partida en otra sala.
+  S.phase       = 'lobby';
+  S.isReady     = false;
+  S.myDice      = [];
+  S.currentPid  = null;
+  S.currentBid  = null;
+  updateReadyButton(false);
   S.hostId      = msg.host_id || msg.player_order?.[0] || null;
   S.isHost      = msg.is_host;
   S.players     = msg.players;
@@ -1737,7 +1804,7 @@ function onJoined(msg) {
 
   document.getElementById('disp-room-code').textContent = S.roomId;
   document.getElementById('lobby-form').style.display = 'none';
-  document.getElementById('lobby-room').style.display = 'block';
+  document.getElementById('lobby-room').style.display = 'flex';
 
   renderLobbyPlayers();
 
@@ -1925,7 +1992,7 @@ function onKicked(msg) {
   showScreen('lobby');
   const form = document.getElementById('lobby-form');
   const room = document.getElementById('lobby-room');
-  if (form) form.style.display = 'block';
+  if (form) form.style.display = 'flex';
   if (room) room.style.display = 'none';
 }
 
@@ -1951,7 +2018,7 @@ function onReconnected(msg) {
   if (S.phase === 'lobby') {
     showScreen('lobby');
     document.getElementById('lobby-form').style.display = 'none';
-    document.getElementById('lobby-room').style.display = 'block';
+    document.getElementById('lobby-room').style.display = 'flex';
     document.getElementById('disp-room-code').textContent = S.roomId;
     const startBtn = document.getElementById('btn-start');
     if (startBtn) {
@@ -2124,6 +2191,8 @@ function onGameStarted(msg) {
   S.pendingStats = { dudoOk: 0, dudoFail: 0, calzoOk: 0, calzoFail: 0 };
   S.streaks = {};
   S.bestStreaks = {};
+  S.currentPid = null;
+  resetBidInputs();
   showScreen('game');
   applySpectatorMode();
   renderOtherPlayers();
@@ -2140,6 +2209,7 @@ function onGameStarted(msg) {
     ? 'Modo perdedor (termina al primer eliminado)'
     : 'Modo ganador (gana el último con dados)';
   log(`  • ${modeLabel}`, 'system');
+  log(`  • Dados por jugador: ${rules.initial_dice}`, 'system');
   log(`  • Gavilán: ${rules.allow_gavilan ? 'activado' : 'desactivado'}`, 'system');
   log(`  • Calzo recupera en turno: ${rules.calzo_recovers_on_turn ? 'sí' : 'no'}`, 'system');
   log(`  • Tiempo por turno: ${rules.turn_timeout_seconds > 0 ? `${rules.turn_timeout_seconds}s` : 'sin límite'}`, 'system');
@@ -2591,6 +2661,9 @@ function onEliminated(msg) {  if (S.players[msg.player_id])
 function onGameOver(msg) {
   stopTurnCountdown();
   S.phase = 'game_over';
+  // Se reinicia ahora y no al cerrar el overlay: mientras tanto otros pueden aceptar la revancha.
+  for (const p of Object.values(S.players)) if (!p.is_bot) p.ready = false;
+  renderMoments(msg);
   const isLoserMode = msg.result_mode === 'loser';
   const titleText = isLoserMode
     ? `═══ ${msg.loser_name} PERDIÓ ═══`
@@ -2615,7 +2688,7 @@ function onGameOver(msg) {
   const won = (!isLoserMode && isWinner) || (isLoserMode && !isLoser);
   // Check game-over achievements
   const myFinalDice = S.myDice.length || (S.players[S.playerId]?.dice_count ?? 0);
-  const noDiceLost = myFinalDice >= 5;
+  const noDiceLost = myFinalDice >= initialDice();
   const botOpponentDifficulties = Object.values(S.players)
     .filter(p => p.is_bot && p.id !== S.playerId)
     .map(p => p.bot_difficulty);
@@ -2708,19 +2781,51 @@ function onGameOver(msg) {
   stopVoice();
 }
 
+// Momentos destacados y títulos de la partida (los calcula el servidor).
+function renderMoments(msg) {
+  const card = (item, cls) => {
+    const el = document.createElement('li');
+    el.className = `go-moment ${cls}` + (item.player_id === S.playerId ? ' go-moment--self' : '');
+    const add = (tag, className, text) => {
+      const node = document.createElement(tag);
+      node.className = className;
+      node.textContent = text;
+      return node;
+    };
+    const body = document.createElement('div');
+    body.append(
+      add('span', 'go-moment-title', item.title),
+      add('strong', 'go-moment-player', item.player_name),
+      add('span', 'go-moment-detail', item.round ? `${item.detail} · ronda ${item.round}` : item.detail),
+    );
+    const emoji = add('span', 'go-moment-emoji', item.emoji);
+    emoji.setAttribute('aria-hidden', 'true');
+    el.append(emoji, body);
+    return el;
+  };
+  const fill = (id, items, cls) => {
+    const section = document.getElementById(id);
+    if (!section) return;
+    const list = Array.isArray(items) ? items : [];
+    section.style.display = list.length ? '' : 'none';
+    section.querySelector('ul').replaceChildren(...list.map(item => card(item, cls)));
+  };
+  fill('go-highlights', msg.highlights, 'go-moment--highlight');
+  fill('go-titles', msg.titles, 'go-moment--title');
+}
+
 function closeGameOver() {
   if (S.gameOverTimer !== null) { clearTimeout(S.gameOverTimer); S.gameOverTimer = null; }
   stopTurnCountdown();
   document.getElementById('game-over-overlay').style.display = 'none';
   S.phase = 'lobby';
   for (const p of Object.values(S.players)) {
-    p.dice_count = 5;
-    if (!p.is_bot) p.ready = false;
+    p.dice_count = initialDice();
   }
   S.isReady = false;
   showScreen('lobby');
   document.getElementById('lobby-form').style.display = 'none';
-  document.getElementById('lobby-room').style.display = 'block';
+  document.getElementById('lobby-room').style.display = 'flex';
   renderLobbyPlayers();
   renderAvatarPicker(); // refresh locked/unlocked state after XP gain
   renderLevelBadge();
@@ -3037,7 +3142,8 @@ async function refreshQuickAudioClips() {
       })
       .filter(Boolean);
 
-    const connectedHumans = Object.values(S.players || {}).filter(p => p && !p.is_bot && p.connected && p.anon_id);
+    const connectedHumans = Object.values(S.players || {})
+      .filter(p => p && p.id !== S.playerId && !p.is_bot && p.connected && p.anon_id);
     const anonToName = new Map(connectedHumans.map(p => [p.anon_id, p.name || 'Jugador']));
     const presentAnonIds = [...new Set(connectedHumans.map(p => p.anon_id))];
     if (!presentAnonIds.includes(anonId)) {
@@ -4556,7 +4662,7 @@ function renderOtherPlayers() {
     const lostWrap = document.createElement('div');
     lostWrap.className = 'player-lost-dice';
     lostWrap.dataset.for = pid;
-    const lostCount = Math.max(0, 5 - (p.dice_count || 0));
+    const lostCount = Math.max(0, initialDice() - (p.dice_count || 0));
     if (lostCount > 0) {
       lostWrap.appendChild(buildDiceRows(lostCount, { size: 'sm' }));
     }
@@ -4576,8 +4682,7 @@ function renderMyDice(animate = false) {
   if (animate && !inReveal) animateRoll(row);
 
   // Mostrar dados perdidos fuera del my-area, entre éste y el centro
-  const totalDice = 5;
-  const lostCount = totalDice - S.myDice.length;
+  const lostCount = initialDice() - S.myDice.length;
   const lostDiceEl = document.getElementById('my-lost-dice');
   lostDiceEl.innerHTML = '';
   if (lostCount > 0) {
@@ -4608,6 +4713,7 @@ function updateBidDisplay() {
   if (!S.currentBid) {
     noMsg.style.display = 'block';
     visual.style.display = 'none';
+    updateCurrentBidProb(); // borra el porcentaje de la apuesta anterior
     return;
   }
 
@@ -5040,7 +5146,7 @@ function saveBidSelection() {
 function sendBid() {
   if (S.isSpectator) return;
   if (S.bidFace === null || S.bidQty === null) {
-    showToast('Seleccioná cantidad y pinta antes de apostar', true);
+    showToast('Selecciona cantidad y pinta antes de apostar', true);
     return;
   }
   const min = minQtyForFace(S.bidFace);
@@ -5072,7 +5178,7 @@ function sendPaso() {
   const canPaso = isMyTurn && !S.hasPassed;
   if (canPaso && !diceValidasParaPaso(S.myDice)) {
     const diceCount = S.myDice ? S.myDice.length : 0;
-    if (diceCount < 5) {
+    if (diceCount !== 5) {
       if (localStorage.getItem('pasoDiceCountConfirmSkip') === 'true') {
         send({ type: 'paso' });
         return;
@@ -5237,9 +5343,32 @@ function leaveRoom() {
   S.players = {};
   S.playerOrder = [];
   clearQuickAudioClips();
+  stopTurnCountdown();
+  stopTurnTitleBlink();
+  stopVoice();
+  hideReveal();
+  hideReconnectBanner();
+  if (S.reconnectTimer) { clearTimeout(S.reconnectTimer); S.reconnectTimer = null; }
+  if (S.gameOverTimer !== null) { clearTimeout(S.gameOverTimer); S.gameOverTimer = null; }
+  S.phase = 'lobby';
   showScreen('lobby');
-  document.getElementById('lobby-form').style.display = 'block';
+  document.getElementById('lobby-form').style.display = 'flex';
   document.getElementById('lobby-room').style.display = 'none';
+}
+
+// Salir en plena partida pide confirmación; un espectador no deja nada pendiente.
+function askLeaveGame() {
+  if (S.isSpectator) { leaveRoom(); return; }
+  document.getElementById('leave-confirm-modal').style.display = 'flex';
+}
+
+function closeLeaveConfirm() {
+  document.getElementById('leave-confirm-modal').style.display = 'none';
+}
+
+function confirmLeaveGame() {
+  closeLeaveConfirm();
+  leaveRoom();
 }
 
 // Los códigos de sala no distinguen mayúsculas (el servidor también normaliza).
@@ -5292,6 +5421,7 @@ function joinRoom() {
   // Guardar nombre inmediatamente, antes de conectar
   persistLobbyIdentity(name);
   playSfx('click');
+  setJoining(true);
   connect(room);
 }
 
@@ -5421,12 +5551,21 @@ function normalizeRules(rules) {
     allow_throwable_emojis: !!(src.allow_throwable_emojis ?? DEFAULT_RULES.allow_throwable_emojis),
     bot_chat_enabled: !!(src.bot_chat_enabled ?? DEFAULT_RULES.bot_chat_enabled),
     allow_ghost_gavilan: !!(src.allow_ghost_gavilan ?? DEFAULT_RULES.allow_ghost_gavilan),
+    initial_dice: [3, 4, 5, 6].includes(Number(src.initial_dice)) ? Number(src.initial_dice) : DEFAULT_RULES.initial_dice,
   };
+}
+
+function initialDice() {
+  return normalizeRules(S.rules).initial_dice;
 }
 
 function rulesSummaryItems() {
   const rules = normalizeRules(S.rules);
   return [
+    {
+      label: `Dados por jugador: ${rules.initial_dice}`,
+      detail: 'Con cuántos dados empieza cada uno. También es el máximo al recuperar dados.\nEl paso solo es válido con exactamente 5 dados.',
+    },
     {
       label: `Modo de partida: ${rules.elimination_mode === 'loser' ? 'Perdedor' : 'Ganador'}`,
       detail: 'Modo perdedor: termina cuando alguien pierde todos sus dados.\nModo ganador: gana el último jugador con dados.',
@@ -5491,6 +5630,10 @@ function renderLobbyRules() {
   if (emojiEl)   { emojiEl.checked = rules.allow_throwable_emojis;     emojiEl.disabled = !hostCanEdit; }
   if (botChatEl) { botChatEl.checked = rules.bot_chat_enabled;         botChatEl.disabled = !hostCanEdit; }
   if (ghostGavilanEl) { ghostGavilanEl.checked = rules.allow_ghost_gavilan; ghostGavilanEl.disabled = !hostCanEdit; }
+  document.querySelectorAll('input[name="initial-dice"]').forEach((input) => {
+    input.checked = Number(input.value) === rules.initial_dice;
+    input.disabled = !hostCanEdit;
+  });
   timeoutInputs.forEach((input) => {
     input.checked = Number(input.value) === rules.turn_timeout_seconds;
     input.disabled = !hostCanEdit;
@@ -5531,6 +5674,7 @@ function onHostRulesChanged() {
     allow_throwable_emojis: !!document.getElementById('rule-allow-throwable-emojis')?.checked,
     bot_chat_enabled: !!document.getElementById('rule-bot-chat-enabled')?.checked,
     allow_ghost_gavilan: !!document.getElementById('rule-allow-ghost-gavilan')?.checked,
+    initial_dice: Number(document.querySelector('input[name="initial-dice"]:checked')?.value || 5),
   };
   S.rules = normalizeRules(next);
   saveRulesToStorage(S.rules);
@@ -5925,6 +6069,9 @@ window.closeAudioManagerModal = closeAudioManagerModal;
       persistLobbyIdentity(name);
     });
   }
+
+  // Si se recargó la página estando en una sala, volver directo a ella.
+  if (roomEl?.value && roomEl.value === getTabRoom() && nameEl?.value.trim()) joinRoom();
 })();
 
 // Desbloquea audio en la primera interacción del usuario (requisito del navegador).
@@ -5932,14 +6079,41 @@ window.closeAudioManagerModal = closeAudioManagerModal;
   window.addEventListener(evt, unlockAudio, { once: true });
 });
 
+// Con un modal abierto las teclas son suyas (Escape lo cierra) y no juegan en la mesa.
+const MODAL_CLOSERS = {
+  'notif-modal': () => rejectNotificationPrompt(),
+  'audio-manager-modal': () => closeAudioManagerModal(),
+  'rename-modal': () => closeRenameModal(),
+  'kick-confirm-modal': () => closeKickConfirm(),
+  'leave-confirm-modal': () => closeLeaveConfirm(),
+  'paso-confirm-modal': () => cancelPaso(),
+  'paso-dicecount-modal': () => cancelPasoDiceCount(),
+  'achievements-modal': () => closeAchievementsModal(),
+  'stats-modal': () => closeStatsModal(),
+};
+
+function closeTopModal(e) {
+  const open = Object.keys(MODAL_CLOSERS).find(id => {
+    const el = document.getElementById(id);
+    return el && el.style.display && el.style.display !== 'none';
+  });
+  if (!open) return false;
+  if (e.key === 'Escape') { e.preventDefault(); MODAL_CLOSERS[open](); }
+  return true;
+}
+
 // Atajos de teclado para la selección de apuesta.
 document.addEventListener('keydown', e => {
-  if (S.isSpectator) return;
+  if (S.isSpectator && S.phase === 'playing' && e.key !== 'Escape') return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   // Con el manual abierto las teclas son del manual (flechas), no de la partida.
   const tut = document.getElementById('tutorial-modal');
   if (tut && tut.style.display && tut.style.display !== 'none') return;
-  const isMyTurn = S.currentPid === S.playerId && S.phase === 'playing';
+  // Ctrl/Cmd+A o +S son del navegador: no deben costar un dado.
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (closeTopModal(e)) return;
+  if (S.phase !== 'playing') return;
+  const isMyTurn = S.currentPid === S.playerId;
   const key = e.key.toLowerCase();
 
   // Acciones fuera de turno (dudo/calzo con gavilán) y en turno
@@ -5995,12 +6169,14 @@ maybeInitEmojiHover();
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
+    reconnectNow();
     stopTurnTitleBlink();
     if (_activeNotification) { _activeNotification.close(); _activeNotification = null; }
   }
 });
 
 window.addEventListener('focus', stopTurnTitleBlink);
+window.addEventListener('online', reconnectNow);
 
 window.addEventListener('beforeunload', () => {
   stopTurnTitleBlink();

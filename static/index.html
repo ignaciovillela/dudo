@@ -285,6 +285,21 @@
                   <button type="button" class="rule-help" data-tooltip="Permite que jugadores eliminados intenten dudo/calzo fantasma para revivir. Si fallan, nadie se entera y el cooldown aumenta." aria-label="Detalle de Gavilán fantasma"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
                 </span>
               </label>
+              <div class="check-row timeout-row">
+                <span class="rule-line">Dados por jugador
+                  <button type="button" class="rule-help" data-tooltip="Con cuántos dados empieza cada uno; también es el máximo al recuperar.&#10;Con 3 o 4 las partidas son más cortas, pero no hay paso válido (pide 5 dados)." aria-label="Detalle de dados por jugador"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></button>
+                </span>
+                <div class="timeout-options" role="radiogroup" aria-label="Dados por jugador">
+                  <input class="timeout-input" type="radio" id="dice-3" name="initial-dice" value="3" onchange="onHostRulesChanged()" />
+                  <label class="timeout-opt" for="dice-3">3</label>
+                  <input class="timeout-input" type="radio" id="dice-4" name="initial-dice" value="4" onchange="onHostRulesChanged()" />
+                  <label class="timeout-opt" for="dice-4">4</label>
+                  <input class="timeout-input" type="radio" id="dice-5" name="initial-dice" value="5" onchange="onHostRulesChanged()" checked />
+                  <label class="timeout-opt" for="dice-5">5</label>
+                  <input class="timeout-input" type="radio" id="dice-6" name="initial-dice" value="6" onchange="onHostRulesChanged()" />
+                  <label class="timeout-opt" for="dice-6">6</label>
+                </div>
+              </div>
               <label class="check-row timeout-row">
                 <span class="rule-line">Tiempo por turno</span>
                 <div id="rule-turn-timeout" class="timeout-options" role="radiogroup" aria-label="Tiempo por turno">
@@ -354,7 +369,7 @@
         </div>
 
         <div id="bid-area" class="bid-area">
-          <div id="no-bid-msg" class="no-bid-msg"><i class="fa-solid fa-dice" aria-hidden="true"></i> Sin apuesta — primera ronda</div>
+          <div id="no-bid-msg" class="no-bid-msg"><i class="fa-solid fa-dice" aria-hidden="true"></i> Aún no hay apuesta</div>
           <div id="paso-indicator" class="paso-indicator" style="display:none"></div>
           <div id="bid-visual" class="bid-visual" style="display:none">
             <span id="bv-qty" class="bv-qty">3</span>
@@ -464,6 +479,11 @@
           <span class="stat-lbl"><i class="fa-solid fa-circle-question" aria-hidden="true"></i> Reglas</span>
           <span class="stat-val stat-help-icon"><i class="fa-solid fa-graduation-cap" aria-hidden="true"></i></span>
         </button>
+        <div class="stat-divider"></div>
+        <button class="stat stat-help" type="button" onclick="askLeaveGame()" title="Salir de la partida">
+          <span class="stat-lbl">Salir</span>
+          <span class="stat-val stat-help-icon"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i></span>
+        </button>
       </div>
 
       <!-- Log -->
@@ -487,6 +507,14 @@
     <h2 id="go-title" class="go-title"></h2>
     <p id="go-winner" class="go-winner"></p>
     <p id="go-xp" class="go-xp"></p>
+    <section id="go-highlights" class="go-moments" style="display:none" aria-label="Momentos de la partida">
+      <h3 class="go-moments-heading">Momentos de la partida</h3>
+      <ul class="go-moments-list"></ul>
+    </section>
+    <section id="go-titles" class="go-moments" style="display:none" aria-label="Títulos">
+      <h3 class="go-moments-heading">Títulos</h3>
+      <ul class="go-moments-list"></ul>
+    </section>
     <div class="go-table-wrap">
       <table id="go-standings" class="go-standings">
         <thead>
@@ -565,6 +593,18 @@
   </div>
 </div>
 
+<div id="leave-confirm-modal" class="stats-modal" style="display:none">
+  <div class="stats-box" role="dialog" aria-modal="true" aria-labelledby="leave-confirm-title">
+    <h2 id="leave-confirm-title"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i> Salir de la partida</h2>
+    <p>Los demás seguirán jugando sin ti. Si solo queda un rival, la partida termina.</p>
+    <p>Puedes volver con el mismo código mientras la partida siga.</p>
+    <div class="lobby-actions">
+      <button class="btn btn-danger" type="button" onclick="confirmLeaveGame()">Salir</button>
+      <button class="btn btn-sm" type="button" onclick="closeLeaveConfirm()">Seguir jugando</button>
+    </div>
+  </div>
+</div>
+
 <div id="paso-confirm-modal" class="stats-modal" style="display:none">
   <div class="stats-box">
     <h2><i class="fa-solid fa-forward" aria-hidden="true"></i> ¿Pasar sin escalera?</h2>
@@ -582,8 +622,8 @@
 
 <div id="paso-dicecount-modal" class="stats-modal" style="display:none">
   <div class="stats-box">
-    <h2><i class="fa-solid fa-forward" aria-hidden="true"></i> No puedes pasar</h2>
-    <p>Solo se puede pasar cuando tienes <strong>5 dados</strong>.</p>
+    <h2><i class="fa-solid fa-forward" aria-hidden="true"></i> ¿Pasar sin 5 dados?</h2>
+    <p>Un paso solo es válido con <strong>5 dados</strong>: si alguien duda, pierdes uno.</p>
     <p>¿Estás seguro de que quieres pasar?</p>
     <label class="paso-confirm-skip-label">
       <input id="paso-dicecount-skip" type="checkbox" /> No volver a mostrar

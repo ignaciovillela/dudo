@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ from game.db import get_pool, close_pool
 from game.migrations import run_migrations
 from game.config import DEBUG_MODE, MAX_LEVEL
 from game.audio_clips import (
+    AUDIO_MIME_TYPES,
     MAX_AUDIO_FILE_BYTES,
     MAX_AUDIO_SECONDS,
     MAX_PLAYER_AUDIO_SLOTS,
@@ -60,8 +62,8 @@ async def _security_headers(request: Request, call_next):
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 def normalize_room_id(room_id: str) -> str:
-    """Los códigos de sala no distinguen mayúsculas de minúsculas."""
-    return room_id.strip().casefold()
+    """Los códigos de sala no distinguen mayúsculas de minúsculas (máx. 20 caracteres)."""
+    return room_id.strip().casefold()[:20]
 
 
 manager = GameManager()
@@ -171,7 +173,7 @@ def _replace_canonical(html: str, canonical_url: str) -> str:
 def _share_description_for_room(room_id: str) -> str:
     game = manager.games.get(room_id)
     if not game or not game.players:
-        return f"Sala {room_id} de Dudo. Entra y sumate a la partida en tiempo real."
+        return f"Sala {room_id} de Dudo. Entra y súmate a la partida en tiempo real."
 
     ordered_names: list[str] = []
     for pid in game.player_order:
@@ -180,7 +182,7 @@ def _share_description_for_room(room_id: str) -> str:
             ordered_names.append(player.name)
 
     if not ordered_names:
-        return f"Sala {room_id} de Dudo. Entra y sumate a la partida en tiempo real."
+        return f"Sala {room_id} de Dudo. Entra y súmate a la partida en tiempo real."
 
     if len(ordered_names) == 1:
         players_text = ordered_names[0]
@@ -309,6 +311,11 @@ async def robots_txt():
     return FileResponse(Path(__file__).resolve().parent / "static" / "robots.txt", media_type="text/plain")
 
 
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+async def favicon():
+    return RedirectResponse("/static/favicon.svg", status_code=301)
+
+
 @app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
 async def sitemap_xml():
     return FileResponse(Path(__file__).resolve().parent / "static" / "sitemap.xml", media_type="application/xml")
@@ -326,6 +333,8 @@ async def get_player_audio_clips_api(anon_id: str, room_id: str):
         raise HTTPException(status_code=400, detail="anon_id inválido")
 
     room_id = normalize_room_id(room_id)
+    # Para escuchar los audios de otros basta su identificador público.
+    normalized_anon_id = manager.resolve_anon_id(room_id, normalized_anon_id)
     if not manager.is_anon_present(room_id, normalized_anon_id):
         return JSONResponse({"clips": []})
 
@@ -380,7 +389,7 @@ async def upload_player_audio_clip_api(
     if not file_ext:
         raise HTTPException(status_code=400, detail="Formato no soportado")
 
-    payload = await file.read()
+    payload = await file.read(MAX_AUDIO_FILE_BYTES + 1)
     if not payload:
         raise HTTPException(status_code=400, detail="Archivo vacío")
     if len(payload) > MAX_AUDIO_FILE_BYTES:
@@ -396,7 +405,7 @@ async def upload_player_audio_clip_api(
     clip_emoji = normalize_audio_emoji(emoji)
     clip_color = normalize_audio_color(color)
 
-    mime_type = file.content_type or "application/octet-stream"
+    mime_type = AUDIO_MIME_TYPES[file_ext]
     safe_file_name = (file.filename or f"audio{file_ext}").strip()[:120]
 
     try:
@@ -467,7 +476,7 @@ async def stream_audio_clip_api(clip_id: int, room_id: str):
     if not manager.is_anon_present(room_id, row["anon_id"]):
         raise HTTPException(status_code=404, detail="Audio no disponible")
 
-    return Response(content=bytes(row["audio_data"]), media_type=row["mime_type"])
+    return Response(content=bytes(row["audio_data"]), media_type=AUDIO_MIME_TYPES.get(row["file_ext"], "application/octet-stream"))
 
 
 # ---------------------------------------------------------------------------
@@ -495,24 +504,58 @@ async def admin_page():
     return HTMLResponse(_load_admin_html())
 
 
+@app.get("/healthz", include_in_schema=False)
+async def healthz():
+    """Estado del servicio. `db: false` es modo degradado: se juega, pero sin guardar."""
+    return JSONResponse({"ok": True, "db": _db_ok})
+
+
+# Un mensaje legítimo ocupa unos cientos de bytes; lo que exceda esto se descarta.
+_MAX_WS_MESSAGE_CHARS = 8_192
+
+
+async def _handle_ws_message(room_id: str, player_id: str, message: dict) -> None:
+    """Un mensaje que falla se registra, pero no expulsa de la partida a quien lo envió."""
+    try:
+        await manager.handle_message(room_id, player_id, message)
+    except Exception:
+        log.exception("[ws] error procesando %r en %s", message.get("type"), room_id)
+
+
 @app.websocket("/ws/{room_id}")
 async def websocket_endpoint(websocket: WebSocket, room_id: str):
     room_id = normalize_room_id(room_id)
     session_player_id = str(uuid.uuid4())[:8]
     await manager.connect(websocket, room_id, session_player_id)
+    challenges: set[asyncio.Task] = set()  # referencias para que no se recolecten a medias
     try:
         while True:
             data = await websocket.receive_text()
-            message = json.loads(data)
+            if len(data) > _MAX_WS_MESSAGE_CHARS:
+                continue
+            try:
+                message = json.loads(data)
+            except ValueError:
+                continue
+            if not isinstance(message, dict):
+                continue
             current_player_id = manager.resolve_player_id(room_id, websocket) or session_player_id
-            await manager.handle_message(room_id, current_player_id, message)
+            handling = _handle_ws_message(room_id, current_player_id, message)
+            if message.get("type") in ("dudo", "calzo"):
+                # Un desafío dura todo el reveal: en segundo plano, para que quien desafió
+                # pueda seguir chateando y su desconexión se note de inmediato.
+                task = asyncio.create_task(handling)
+                challenges.add(task)
+                task.add_done_callback(challenges.discard)
+            else:
+                await handling
             session_player_id = manager.resolve_player_id(room_id, websocket) or current_player_id
     except WebSocketDisconnect:
         current_player_id = manager.resolve_player_id(room_id, websocket)
         if current_player_id:
             await manager.disconnect(room_id, current_player_id)
     except Exception as e:
-        print(f"Error [{session_player_id}]: {e}")
+        log.warning("[ws] conexión de %s terminada con error: %s", session_player_id, e)
         current_player_id = manager.resolve_player_id(room_id, websocket)
         if current_player_id:
             await manager.disconnect(room_id, current_player_id)

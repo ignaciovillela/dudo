@@ -17,6 +17,15 @@ ALLOWED_AUDIO_EXTENSIONS = {".wav", ".mp3", ".ogg", ".m4a", ".webm"}
 # de slots realmente desbloqueados para un jugador depende de su nivel: ver
 # `max_audio_slots_for_level`. En el nivel mínimo (1) no hay ningún slot disponible.
 MAX_PLAYER_AUDIO_SLOTS = 3
+# El tipo con que se sirve un audio sale de su extensión, nunca del que declaró quien
+# lo subió: con un text/html el archivo se ejecutaría como página de este sitio.
+AUDIO_MIME_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".webm": "audio/webm",
+}
 MAX_AUDIO_SECONDS = 7.0
 MAX_AUDIO_FILE_BYTES = 3_000_000
 MAX_AUDIO_LABEL_LENGTH = 28
@@ -307,7 +316,7 @@ async def fetch_player_audio_clip_by_id(pool, clip_id: int):
 async def fetch_audio_clip_binary(pool, clip_id: int):
     return await pool.fetchrow(
         """
-        SELECT id, anon_id, mime_type, audio_data
+        SELECT id, anon_id, file_ext, audio_data
         FROM player_audio_clips
         WHERE id = $1
         """,

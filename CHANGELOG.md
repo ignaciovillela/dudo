@@ -5,6 +5,38 @@ Todos los cambios importantes de este proyecto se documentan aqui.
 Este archivo sigue una estructura inspirada en Keep a Changelog.
 Como aun no hay tags de version en git, se usan versiones internas por fecha para resumir la evolucion real del proyecto.
 
+## [0.5.0] - 2026-12-26
+
+### Added
+- **Momentos de la partida** en el overlay final (Backlog #23, #30, #31, #32, #34): mayor mentira sobrevivida, Dudo más heroico, Calzo legendario y regreso de la muerte. Las probabilidades se calculan con lo que sabía cada jugador (`game/highlights.py`).
+- **Títulos** (Backlog #33): Mentiroso profesional, Detector de mentiras, Ojo de águila, Rey del gavilán, Kamikaze, Paso gracias, Rayo y Rey del reloj.
+- **Dados por jugador** configurables: 3, 4, 5 o 6 (Backlog #29). También es el tope al recuperar dados.
+- Botón **Salir** durante la partida, con confirmación. Si queda un solo rival, la partida termina de inmediato en vez de esperar el plazo de reconexión.
+- Al recargar la página se vuelve directo a la sala.
+- Estado de carga al crear o unirse a una sala, con aviso si el servidor no responde (Backlog #8).
+- `GET /healthz` con el estado del servicio y de la base de datos.
+- Escape cierra los modales.
+
+### Security
+- Cualquiera en la sala podía tomar el asiento de otro jugador y ver sus dados usando su `player_id`, que es público. Ahora reconectarse exige el `anon_id` del dueño, y ese identificador ya no se envía a los demás (se publica un derivado).
+- Los audios subidos se servían con el tipo que declaraba quien los subía, lo que permitía servir HTML desde el sitio. Ahora el tipo sale de la extensión.
+
+### Fixed
+- La partida quedaba trabada si alguien salía durante el reveal, si se expulsaba al único rival en modo perdedor o si el servidor se reiniciaba durante el reveal.
+- Tras un reinicio, los jugadores que no volvían retenían su turno para siempre y las salas restauradas nunca se limpiaban.
+- Una acción rechazada (dudo sin apuesta, apuesta inválida) detenía el reloj del turno.
+- Que alguien se reconectara reiniciaba el reloj de todos e interrumpía el reveal.
+- La revancha y la práctica contra bots a veces no empezaban solas: el límite de frecuencia descartaba el inicio.
+- Expulsar a un jugador podía correr el turno a otra persona.
+- Si el perdedor quedaba eliminado, abría siempre el primero de la mesa en vez del siguiente en el sentido de la ronda.
+- Al salir el anfitrión, el nuevo podía ser un bot y nadie recibía el aviso.
+- Cmd/Ctrl+A y Cmd/Ctrl+S disparaban Dudo y Calzo; con un modal abierto las teclas seguían jugando en la mesa.
+- La reconexión se rendía a los 31 segundos; ahora sigue intentando y reintenta de inmediato al volver a la pestaña o recuperar internet.
+- Quien aceptaba la revancha antes que el resto aparecía como no listo.
+- Un mensaje mal formado ya no desconecta al jugador.
+- Fin de partida en móvil: la tabla de posiciones podía quedar invisible. Y una partida nueva ya no muestra la probabilidad de la apuesta anterior.
+- Lobby: secciones pegadas entre sí y botón "Espectador" cortado.
+
 ## [0.4.0] - 2026-11-02
 
 ### Added
