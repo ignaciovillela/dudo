@@ -20,7 +20,8 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 
 ### Changed
 - **Servidor más liviano**: los bots Muy difícil y Experto estiman mentiras con un modelo en Python puro (`game/player_model.py`) en vez de scikit-learn, que con datos suficientes dejaba unos 115 MB ocupados aunque nadie jugara, y detenía el servidor al reentrenar. En unas 14.000 mesas y 14.000 duelos simulados por modelo no hubo diferencia significativa entre ambos.
-- El modelo con scikit-learn se conserva desactivado en `game/bluff_model_sklearn.py`, con sus tests. Se activa con `BLUFF_MODEL=sklearn` y `requirements-ml.txt`.
+- El modelo con scikit-learn se conserva desactivado en `game/bluff_model_sklearn.py`, con sus tests. Se activa con `BLUFF_MODEL=sklearn` y `requirements-ml.txt`, o construyendo `Dockerfile.ml`.
+- Imagen Docker sobre Alpine, solo con lo que el servidor usa: 106 MB de contenido (33 MB de descarga), contra 219 MB (63 MB) de la anterior ya sin scikit-learn.
 
 ## [0.5.1] - 2026-12-26
 

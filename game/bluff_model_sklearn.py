@@ -2,7 +2,7 @@
 SklearnBluffModel — modelo de predicción de bluff con scikit-learn. DESACTIVADO por defecto.
 
 Se conserva completo y con tests. Para volver a usarlo:
-    pip install -r requirements-ml.txt      (en Docker: --build-arg INSTALL_ML=true)
+    pip install -r requirements-ml.txt      (en Docker: docker build -f Dockerfile.ml .)
     BLUFF_MODEL=sklearn
 Se reemplazó por el modelo liviano de game/player_model.py porque, con datos suficientes, dejaba 115 MB
 en memoria aunque nadie jugara y, al reentrenar, detenía el servidor.

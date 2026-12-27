@@ -1,20 +1,23 @@
-FROM python:3.15-slim
+# Las dependencias se instalan aparte para no llevar a la imagen final lo que solo usa pip.
+FROM python:3.15-alpine AS deps
+
+COPY requirements.txt .
+
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
+    pip install --no-compile --prefix=/deps -r requirements.txt
+
+
+FROM python:3.15-alpine
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-COPY requirements.txt requirements-ml.txt ./
-
-# Modelo de bots con scikit-learn, desactivado por defecto: --build-arg INSTALL_ML=true
-ARG INSTALL_ML=false
-
-RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
-    pip install -r requirements.txt && \
-    if [ "$INSTALL_ML" = "true" ]; then pip install -r requirements-ml.txt; fi
-
-COPY . .
+COPY --from=deps /deps /usr/local
+COPY main.py ./
+COPY game ./game
+COPY static ./static
 
 EXPOSE 8000
 
