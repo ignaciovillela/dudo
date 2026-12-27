@@ -94,8 +94,8 @@ async def _startup():
         if restored > 0:
             log.info("[startup] %d sala(s) restaurada(s) desde la DB — jugadores pueden reconectar", restored)
 
-        from game.player_model import bluff_model
-        await bluff_model.load_and_train(pool)
+        from game.player_model import load_and_train
+        await load_and_train(pool)
         _db_ok = True
         log.info("Base de datos conectada y migraciones aplicadas.")
     except OSError as exc:

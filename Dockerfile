@@ -5,10 +5,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt .
+COPY requirements.txt requirements-ml.txt ./
+
+# Modelo de bots con scikit-learn, desactivado por defecto: --build-arg INSTALL_ML=true
+ARG INSTALL_ML=false
 
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
-    pip install -r requirements.txt
+    pip install -r requirements.txt && \
+    if [ "$INSTALL_ML" = "true" ]; then pip install -r requirements-ml.txt; fi
 
 COPY . .
 
