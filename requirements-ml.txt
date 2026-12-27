@@ -1,0 +1,3 @@
+# Solo para BLUFF_MODEL=sklearn (ver game/bluff_model_sklearn.py). No se instala por defecto.
+numpy==2.5.5
+scikit-learn==1.10.0

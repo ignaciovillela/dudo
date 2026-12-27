@@ -16,6 +16,12 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.5.2] - 2026-12-26
+
+### Changed
+- **Servidor más liviano**: los bots Muy difícil y Experto estiman mentiras con un modelo en Python puro (`game/player_model.py`) en vez de scikit-learn, que con datos suficientes dejaba unos 115 MB ocupados aunque nadie jugara, y detenía el servidor al reentrenar. En unas 14.000 mesas y 14.000 duelos simulados por modelo no hubo diferencia significativa entre ambos.
+- El modelo con scikit-learn se conserva desactivado en `game/bluff_model_sklearn.py`, con sus tests. Se activa con `BLUFF_MODEL=sklearn` y `requirements-ml.txt`.
+
 ## [0.5.1] - 2026-12-26
 
 ### Fixed

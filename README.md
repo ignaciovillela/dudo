@@ -76,6 +76,7 @@ uvicorn main:app --reload
 | `DISCONNECT_GRACE_SECONDS` | `300` | Tiempo para reconectarse antes de ser retirado |
 | `CANONICAL_URL` | `https://dudo.igna.cl` | URL pública (SEO: canonical y sitemap) |
 | `DEBUG_MODE` | `false` | Habilita el panel `/admin` |
+| `BLUFF_MODEL` | `light` | Modelo con que los bots avanzados estiman mentiras. `sklearn` usa el anterior, con scikit-learn: requiere `requirements-ml.txt` (en Docker, `--build-arg INSTALL_ML=true`) |
 
 ### Clips de audio
 
