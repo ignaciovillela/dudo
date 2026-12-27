@@ -16,6 +16,16 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.5.5] - 2026-12-27
+
+### Changed
+- **Emojis lanzados en 3D**: cada emoji es un objeto con volumen que vuela girando sobre la mesa con su sombra, golpea el cacho (que se ladea) o hace saltar los dados, suelta pedacitos y cae en un lugar libre del paño. La pelota bota más, 💩 se aplasta y 🎲 es un dado azul, para no confundirlo con los del juego. En 2D, o con "reducir movimiento" activado, siguen como antes.
+- El sonido al recibir un emoji suena con el golpe y no al lanzarlo.
+
+### Fixed
+- Mesa 3D: el último cuadro de cada animación no se dibujaba.
+- "¡DUDO!" y "¡CALZO!" tapaban parte de tu propio nombre.
+
 ## [0.5.4] - 2026-12-27
 
 ### Changed

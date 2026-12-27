@@ -202,8 +202,90 @@
     return c;
   }
 
+  // ── Emojis con volumen ───────────────────────────────────────────────────
+  const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+
+  // Dibuja el emoji recortado a su silueta y centrado en un canvas cuadrado.
+  function paintEmoji(emoji) {
+    const S = 256;
+    const raw = makeCanvas(S * 1.5);
+    const rctx = raw.getContext('2d', { willReadFrequently: true });
+    rctx.font = `${S * 0.9}px ${EMOJI_FONT}`;
+    rctx.textAlign = 'center';
+    rctx.textBaseline = 'middle';
+    rctx.fillStyle = '#ffffff';
+    rctx.fillText(emoji, raw.width / 2, raw.height / 2);
+    const { data } = rctx.getImageData(0, 0, raw.width, raw.height);
+    let x0 = raw.width, y0 = raw.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < raw.height; y++) {
+      for (let x = 0; x < raw.width; x++) {
+        if (data[(y * raw.width + x) * 4 + 3] < 128) continue;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+    const c = makeCanvas(S);
+    if (x1 < 0) return c;
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    const k = (S - 8) / Math.max(w, h);
+    // En memoria normal: leerlo desde la tarjeta gráfica, ocupada con la mesa, daba un tirón.
+    c.getContext('2d', { willReadFrequently: true }).drawImage(raw, x0, y0, w, h, (S - w * k) / 2, (S - h * k) / 2, w * k, h * k);
+    return c;
+  }
+
+  // Relieve de la silueta en una grilla de (n+1)²: 0 en el borde y más grueso hacia el
+  // centro, como un globo. Así una pelota queda redonda y un pulgar, con cuerpo.
+  function inflate(canvas, n) {
+    const m = n + 1;
+    const small = makeCanvas(m);
+    const ctx = small.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(canvas, 0, 0, m, m);
+    const { data } = ctx.getImageData(0, 0, m, m);
+    const inside = (x, y) => x >= 0 && y >= 0 && x < m && y < m && data[(y * m + x) * 4 + 3] > 127;
+    const edge = [];
+    for (let y = -1; y <= m; y++) {
+      for (let x = -1; x <= m; x++) {
+        if (!inside(x, y) && (inside(x - 1, y) || inside(x + 1, y) || inside(x, y - 1) || inside(x, y + 1))) edge.push(x, y);
+      }
+    }
+    const dist = new Float32Array(m * m);
+    let max = 1;
+    for (let y = 0; y < m; y++) {
+      for (let x = 0; x < m; x++) {
+        if (!inside(x, y)) continue;
+        let best = Infinity;
+        for (let i = 0; i < edge.length; i += 2) {
+          const dx = edge[i] - x, dy = edge[i + 1] - y;
+          best = Math.min(best, dx * dx + dy * dy);
+        }
+        dist[y * m + x] = Math.sqrt(best) - 1; // el contorno queda en 0: ahí se unen las dos caras
+        max = Math.max(max, dist[y * m + x]);
+      }
+    }
+    let h = dist.map((d) => (d ? max / n * Math.sqrt(1 - Math.pow(1 - d / max, 2)) : 0));
+    // Suaviza las aristas del centro sin inflar lo que está fuera de la silueta.
+    for (let pass = 0; pass < 3; pass++) {
+      h = h.map((v, i) => {
+        if (!v) return 0;
+        const x = i % m, y = (i - x) / m;
+        let sum = 0, count = 0;
+        for (let yy = Math.max(0, y - 1); yy <= Math.min(m - 1, y + 1); yy++) {
+          for (let xx = Math.max(0, x - 1); xx <= Math.min(m - 1, x + 1); xx++) { sum += h[yy * m + xx]; count++; }
+        }
+        return sum / count;
+      });
+    }
+    return h;
+  }
+
   // ── Escena ───────────────────────────────────────────────────────────────
   const CUP_DOWN_MS = 380;
+  // Lanzamiento de un emoji: vuelo, rebote en el cacho, bote en el paño, pausa y salida.
+  // Cómo cae cada uno: `bounce`, alto del último bote; `splat`, cuánto se aplasta.
+  const THROW_STYLE = { '⚽': { bounce: 1.1, settle: 340 }, '💩': { bounce: 0, splat: 0.55 }, '🎲': { bounce: 0.6 } };
+  const THROW_MS = { fly: 720, hop: 380, settle: 200, rest: 320, out: 240 };
 
   // Pantallas donde no hay espacio para cartas y cachos alrededor de un óvalo.
   const isCompact = () => window.innerWidth < 769 || window.innerHeight <= 500;
@@ -757,6 +839,251 @@
       });
     }
 
+    // ── Emojis lanzados ──
+    // Van en una escena aparte que se copia a un canvas por encima de las cartas y la
+    // apuesta: en el de la mesa pasarían por detrás. La sombra sí va sobre el paño.
+    _emojiLayer() {
+      const T = this.T;
+      if (!this.fx) {
+        const scene = new T.Scene();
+        scene.add(new T.HemisphereLight(0xfff8ee, 0x6b6455, 2.4));
+        const sun = new T.DirectionalLight(0xffffff, 1.8);
+        sun.position.set(4, 12, 6);
+        scene.add(sun);
+        const canvas = document.createElement('canvas');
+        canvas.className = 'table3d-fx';
+        canvas.setAttribute('aria-hidden', 'true');
+        this.fx = { scene, canvas, models: new Map(), live: 0 };
+      }
+      if (!this.fx.canvas.isConnected) this.host.append(this.fx.canvas);
+      return this.fx;
+    }
+
+    _emojiMesh(emoji) {
+      const T = this.T;
+      const group = new T.Group();
+      // El dado es un dado de esta mesa.
+      if (emoji === '🎲') {
+        // Azulado, para que nunca se confunda con los que están en juego.
+        this.mats.dieThrown ||= this.mats.die.map((m) => { const c = m.clone(); c.color.set(0x7fb2ff); return c; });
+        const die = new T.Mesh(this.geo.die, this.mats.dieThrown);
+        die.scale.setScalar(0.8);
+        group.add(die);
+        group.userData.thick = 0.8;
+        return group;
+      }
+      const { models } = this._emojiLayer();
+      let model = models.get(emoji);
+      if (!model) {
+        const N = 48;
+        const canvas = paintEmoji(emoji);
+        const h = inflate(canvas, N);
+        const map = new T.CanvasTexture(canvas);
+        map.colorSpace = T.SRGBColorSpace;
+        const side = (sign) => {
+          const geo = new T.PlaneGeometry(1, 1, N, N);
+          const pos = geo.attributes.position;
+          for (let i = 0; i < pos.count; i++) pos.setZ(i, sign * h[i] * 0.62);
+          geo.computeVertexNormals();
+          return geo;
+        };
+        model = {
+          sides: [side(1), side(-1)],
+          mat: new T.MeshPhongMaterial({ map, alphaTest: 0.5, side: T.DoubleSide, shininess: 55, specular: 0x3a3a3a }),
+          thick: h.reduce((a, b) => Math.max(a, b), 0) * 1.24,
+        };
+        models.set(emoji, model);
+      }
+      for (const geo of model.sides) group.add(new T.Mesh(geo, model.mat));
+      group.userData.thick = model.thick;
+      return group;
+    }
+
+    // Lugar libre del paño cerca del golpeado: el emoji no puede quedar sobre dados,
+    // perdidos, nombres ni la apuesta. `avoid`: rectángulos de la interfaz, en pantalla.
+    _landingSpot(at, die, size, avoid) {
+      const L = this.layout;
+      const box = this.renderer.domElement.getBoundingClientRect();
+      const rects = avoid.map((r) => [r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top]);
+      for (const { zone: z } of this.snapshot?.seats || []) {
+        if (z) rects.push([z.x - z.die * 2, z.y - z.die * 1.6, z.x + z.lostDx + z.die, z.y + z.die * 1.6]);
+      }
+      if (this.myDice.length) {
+        const c = new this.T.Vector3(0, 0, L.myZ);
+        const [mx, my] = this.groundToScreen(c);
+        c.x = L.die;
+        const px = this.groundToScreen(c)[0] - mx;
+        rects.push([mx - px * 1.9, my - px * 1.5, mx + px * 3.4, my + px * 1.5]);
+      }
+      let best = null;
+      const p = new this.T.Vector3();
+      for (let ring = 0; ring < 14; ring++) {
+        for (let i = 0; i < 32; i++) {
+          const a = (i / 32) * Math.PI * 2;
+          const d = die * (2.4 + ring * 0.4);
+          p.set(at.x + Math.cos(a) * d, 0, at.z + Math.sin(a) * d);
+          if (Math.hypot(p.x / L.rx, (p.z - L.cz) / L.rz) > 0.9) continue;
+          const [x, y] = this.groundToScreen(p);
+          const r = Math.abs(this.groundToScreen(new this.T.Vector3(p.x + size / 2, 0, p.z))[0] - x);
+          if (x < r || y < r || x > this.W - r || y > this.H - r) continue;
+          let over = 0;
+          for (const [l, t, rr, b] of rects) {
+            over += Math.max(0, Math.min(rr, x + r) - Math.max(l, x - r)) * Math.max(0, Math.min(b, y + r) - Math.max(t, y - r));
+          }
+          // Manda no tapar nada; a igualdad, lo más cerca.
+          const cost = over + ring * r * r * 0.02;
+          if (!best || cost < best.cost) best = { cost, over, x: p.x, z: p.z };
+        }
+      }
+      return best || { x: at.x, z: at.z };
+    }
+
+    // `from` y `to`: id del jugador, null para mí, undefined para quien no está en la mesa.
+    throwEmoji(from, to, emoji, { avoid = [], onHit } = {}) {
+      const T = this.T, L = this.layout;
+      const target = to === null ? null : this.seats.get(to);
+      if (reduceMotion || !L || target === undefined || (to === null && !this.myDice.length)) return false;
+      const source = from === null ? null : this.seats.get(from);
+      const fx = this._emojiLayer();
+      const size = L.die * 1.4;
+
+      const cupTop = (s) => (s.hasCup && s.liftT < 0.5 ? s.dieSize * 1.67 : s.dieSize);
+      const start = source
+        ? source.group.position.clone().setY(cupTop(source))
+        : new T.Vector3(0, L.die, from === null ? L.myZ + L.die * 1.6 : L.cz + L.rz);
+      const hit = target
+        ? target.group.position.clone().setY(cupTop(target) + size * 0.35)
+        : new T.Vector3(0, L.die + size * 0.35, L.myZ);
+      const body = this._emojiMesh(emoji);
+      // En celulares queda más chico al posarse: con seis jugadores sobra poco paño.
+      const small = isCompact() ? 0.72 : 1;
+      const spot = this._landingSpot(hit, target ? target.dieSize : L.die, size * small, avoid);
+      const land = new T.Vector3(spot.x, body.userData.thick * size * small / 2, spot.z);
+
+      const shadow = new T.Mesh(this.geo.blob, this.mats.blob);
+      this.scene.add(shadow);
+      fx.scene.add(body);
+      fx.live++;
+
+      // Gira de punta a cabo hacia donde vuela, golpea de frente y cae boca arriba.
+      const axisFor = (a, b) => {
+        const v = new T.Vector3(b.z - a.z, 0, a.x - b.x);
+        return v.length() > 0.001 ? v.normalize() : v.set(1, 0, 0);
+      };
+      const flyAxis = axisFor(start, hit), hopAxis = axisFor(hit, land);
+      const turns = Math.PI * 2 * (1.4 + Math.random() * 0.8);
+      const facing = this.camera.quaternion.clone();
+      const flat = emoji === '🎲'
+        ? this._faceUpQuat(1 + Math.floor(Math.random() * 6), (Math.random() - 0.5) * 0.8)
+        : new T.Quaternion().setFromEuler(new T.Euler(-Math.PI / 2, 0, (Math.random() - 0.5) * 0.5));
+      const arc = Math.max(L.die * 2.5, Math.min(L.die * 6, start.distanceTo(hit) * 0.42));
+      const spin = new T.Quaternion();
+      const style = { bounce: 0.3, splat: 0, ...THROW_STYLE[emoji] };
+      const { fly, hop, settle, rest, out } = { ...THROW_MS, ...style };
+      const total = fly + hop + settle + rest + out;
+      let struck = false;
+
+      this._tween(total, 0, (p) => {
+        let ms = p * total;
+        let scale = 1, squash = 0;
+        if (ms < fly) {
+          const t = ms / fly;
+          body.position.copy(start).lerp(hit, t);
+          body.position.y += 4 * arc * t * (1 - t);
+          body.quaternion.copy(facing).premultiply(spin.setFromAxisAngle(flyAxis, -(1 - t) * turns));
+          scale = Math.min(1, 0.25 + t * 5);
+        } else {
+          if (!struck) {
+            struck = true;
+            this._jolt(target, hopAxis);
+            this._burst(emoji, hit, size);
+            onHit?.();
+          }
+          ms -= fly;
+          if (ms < hop) {
+            const t = ms / hop;
+            body.position.copy(hit).lerp(land, t);
+            body.position.y += 4 * L.die * 1.3 * t * (1 - t);
+            body.quaternion.copy(facing).slerp(flat, t).premultiply(spin.setFromAxisAngle(hopAxis, t * Math.PI * 2));
+            scale = 1 + (small - 1) * t + 0.22 * Math.sin(Math.min(1, t * 3) * Math.PI);
+          } else {
+            ms -= hop;
+            const t = Math.min(1, ms / settle);
+            body.position.copy(land);
+            body.position.y += 4 * L.die * style.bounce * t * (1 - t);
+            body.quaternion.copy(flat);
+            squash = style.splat * easeOutCubic(Math.min(1, t * 2));
+            scale = small * (1 - easeInOutQuad(Math.max(0, Math.min(1, (ms - settle - rest) / out))));
+          }
+        }
+        const s = size * Math.max(0.001, scale);
+        // Acostado, su grosor es el eje z: aplastarse es perder grosor y ganar ancho.
+        body.scale.set(s * (1 + squash * 0.5), s * (1 + squash * 0.5), s * (1 - squash));
+        body.position.y -= squash * land.y;
+        shadow.position.set(body.position.x, 0.004, body.position.z);
+        shadow.scale.setScalar(s * 1.5 * (1 - Math.min(0.55, body.position.y / (L.die * 12))));
+      }, () => {
+        fx.scene.remove(body);
+        this.scene.remove(shadow);
+        fx.live--;
+      });
+      return true;
+    }
+
+    // Pedacitos que saltan con el golpe: copias diminutas del mismo emoji.
+    _burst(emoji, at, size) {
+      const T = this.T, { fx } = this;
+      const bits = Array.from({ length: 6 }, (_, i) => {
+        const mesh = this._emojiMesh(emoji);
+        const a = (i + Math.random() * 0.7) / 6 * Math.PI * 2;
+        const reach = size * (0.9 + Math.random() * 0.6);
+        const axis = new T.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+        fx.scene.add(mesh);
+        return { mesh, dx: Math.cos(a) * reach, dz: Math.sin(a) * reach, up: size * (0.5 + Math.random() * 0.6), axis };
+      });
+      const spin = new T.Quaternion();
+      this._tween(430, 0, (t) => {
+        const k = easeOutCubic(t);
+        for (const b of bits) {
+          b.mesh.position.set(at.x + b.dx * k, Math.max(size * 0.1, at.y + b.up * 4 * t * (1 - t) - at.y * t * t), at.z + b.dz * k);
+          b.mesh.quaternion.copy(this.camera.quaternion).premultiply(spin.setFromAxisAngle(b.axis, t * 5));
+          b.mesh.scale.setScalar(size * 0.27 * Math.max(0.001, 1 - t * t));
+        }
+      }, () => { for (const b of bits) fx.scene.remove(b.mesh); });
+    }
+
+    // El golpe: el cacho se ladea y vuelve; los dados a la vista dan un saltito.
+    _jolt(seat, axis) {
+      const dice = seat ? seat.dice : this.myDice;
+      const id = seat ? (seat.joltId = (seat.joltId || 0) + 1) : 0;
+      this._tween(420, 0, (t) => {
+        const wave = Math.sin(t * Math.PI * 3) * (1 - t);
+        if (seat && seat.joltId === id) seat.cup.rotation.set(axis.x * wave * 0.32, 0, axis.z * wave * 0.32);
+        dice.forEach((d, i) => {
+          const k = Math.max(0, Math.min(1, t * 1.5 - i * 0.06));
+          d.position.y = d.userData.size * 0.45 * Math.sin(k * Math.PI);
+        });
+      }, () => {
+        if (seat && seat.joltId === id) seat.cup.rotation.set(0, 0, 0);
+        for (const d of dice) d.position.y = 0;
+      });
+    }
+
+    _renderEmojis() {
+      const { fx } = this;
+      if (!fx?.canvas.isConnected) return;
+      const src = this.renderer.domElement, { canvas } = fx;
+      if (!fx.live) { canvas.remove(); return; }
+      if (canvas.width !== src.width || canvas.height !== src.height) {
+        canvas.width = src.width;
+        canvas.height = src.height;
+      }
+      this.renderer.render(fx.scene, this.camera);
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(src, 0, 0);
+    }
+
     // ── Bucle de dibujo: solo corre mientras hay animaciones ──
     requestRender() {
       this.dirty = true;
@@ -772,10 +1099,12 @@
         if (now < tw.start) { pending.push(tw); continue; }
         const t = Math.min(1, (now - tw.start) / tw.duration);
         tw.step(t);
+        this.dirty = true; // también el último cuadro, cuando ya no quedan animaciones
         if (t >= 1) tw.done?.(); else pending.push(tw);
       }
       this.tweens = pending;
       if (this.dirty || this.tweens.length) {
+        this._renderEmojis(); // antes que la mesa: ambas usan el mismo canvas
         this.renderer.render(this.scene, this.camera);
         this.dirty = false;
       }
@@ -788,6 +1117,7 @@
       this.resizeObs.disconnect();
       this.renderer.dispose();
       this.renderer.domElement.remove();
+      this.fx?.canvas.remove();
     }
   }
 
@@ -828,6 +1158,11 @@
     // Centro en pantalla de los dados de un jugador, o null si no hay mesa 3D.
     dicePoint(pid, recovered = false) {
       return this.isActive() ? this._scene.dicePoint(pid, recovered) : null;
+    },
+
+    // Lanza un emoji sobre la mesa. Devuelve false si no se puede (se usa la versión 2D).
+    throwEmoji(from, to, emoji, opts) {
+      return this.isActive() && this._scene.throwEmoji(from, to, emoji, opts);
     },
 
     sync(snapshot, opts) {

@@ -1603,6 +1603,16 @@ input.input-error {
    el área propia. Con .table-3d el óvalo 2D, los dados propios, los dados de
    las cartas rivales y los dados perdidos se dibujan en 3D (o quedan bajo el
    cacho), así que se ocultan aquí. */
+/* Emojis lanzados: por encima de las cartas y la apuesta. */
+.table3d-fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 60;
+  pointer-events: none;
+}
+
 .table3d-canvas {
   position: absolute;
   inset: 0;
@@ -2130,7 +2140,7 @@ input.input-error {
 
 /* Sobre el borde superior: abajo tapaba los dados de la carta y en la propia salía cortado. */
 .player-card .player-action-badge { bottom: auto; top: -17px; }
-.my-area .player-action-badge { bottom: auto; top: -14px; }
+.my-area .player-action-badge { top: auto; bottom: calc(100% - 6px); }
 
 /* ── Emoji projectile (flying animation) ── */
 .emoji-projectile {
