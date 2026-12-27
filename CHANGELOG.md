@@ -16,6 +16,17 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.5.3] - 2026-12-26
+
+### Changed
+- **Mesa 3D rediseñada**, también en el celular: cada jugador tiene un lugar reservado sobre el paño para su cacho, sus dados y los que perdió, y su carta es solo el nombre. Se midieron 1.152 situaciones en 12 pantallas (1 a 5 rivales, 3 a 6 dados, reveal, ronda sin apuesta y espectador) sin que nada quede encimado.
+- Los dados de los rivales se revelan más grandes y en filas ordenadas; los tuyos van igual, en 3 y 2.
+- Los **dados perdidos** de todos están siempre a la vista: en rojo sobre la mesa 3D y como huecos con una cruz en 2D. En celulares antes no se mostraban.
+
+### Fixed
+- La probabilidad de tu apuesta, junto a Apostar y Pasar, había dejado de verse. Tampoco muestra ya un 100% antes de elegir.
+- Celulares: las cartas tapaban tus dados, la apuesta tapaba los de los rivales y "¡DUDO!" los de su propia carta.
+
 ## [0.5.2] - 2026-12-26
 
 ### Changed
