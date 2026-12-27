@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 
-from fastapi import WebSocket
+from starlette.websockets import WebSocket
 
 from game.config import CHALLENGE_CONSECUTIVE_MS, CHALLENGE_GUARD_MS, DEBUG_MODE, DISCONNECT_GRACE_SECONDS, MAX_BID_QUANTITY, MAX_PLAYERS, RATE_LIMIT_MS, REVEAL_SECONDS
 from game.models import MATCH_STAT_FIELDS, Bid, Game, ObligadoState, Player, RuleConfig, public_anon_id
@@ -859,6 +859,8 @@ class GameManager:
                 pass
 
         del game.players[target_id]
+        if target.is_bot:
+            bot_engine.forget_bots([target_id])
         if target_id in game.player_order:
             game.player_order.remove(target_id)
 
@@ -958,6 +960,8 @@ class GameManager:
                                     {"type": "error", "message": "Ese jugador no es un bot"})
 
         del game.players[target_id]
+        if target.is_bot:
+            bot_engine.forget_bots([target_id])
         if target_id in game.player_order:
             game.player_order.remove(target_id)
 
@@ -1823,7 +1827,8 @@ class GameManager:
 
         # Persist to DB (non-blocking: errors are logged, never crash the game)
         asyncio.create_task(
-            self._persist_game_result(room_id, game, outcome, standings)
+            self._persist_game_result(room_id, game, outcome, standings,
+                                      bot_engine.finish_match(game))
         )
 
         for player in game.players.values():
@@ -1845,7 +1850,7 @@ class GameManager:
         await self._delete_room_state(room_id)
 
     async def _persist_game_result(
-        self, room_id: str, game: Game, outcome, standings: list[dict]
+        self, room_id: str, game: Game, outcome, standings: list[dict], learned: dict
     ) -> None:
         """Save session, participants, and update player stats in PostgreSQL."""
         try:
@@ -1957,45 +1962,16 @@ class GameManager:
             return
 
         # Persist bid/paso stats for all human players from Expert memory
-        asyncio.create_task(self._persist_bid_stats(room_id, game))
+        asyncio.create_task(self._persist_bid_stats(room_id, game, learned))
 
-    async def _persist_bid_stats(self, room_id: str, game: Game) -> None:
+    async def _persist_bid_stats(self, room_id: str, game: Game, learned: dict) -> None:
         """
         Persiste las estadísticas de apuesta (bid_stats y paso_stats) acumuladas
-        por el ExpertBot durante esta partida para cada jugador humano.
+        por los bots durante esta partida para cada jugador humano (`learned`, ver
+        bot_engine.finish_match).
         Usa UPSERT incremental: suma sobre lo que ya había en DB.
         """
-        import game.bot as bot_module
-        from game.player_model import bluff_model
-
-        # Buscar bot activo en la partida (expert tiene prioridad sobre very_hard)
-        vh      = None
-        bot_pid = None
-        for difficulty in ("expert", "very_hard"):
-            strategy = bot_module._REGISTRY.get(difficulty)
-            if not isinstance(strategy, bot_module.VeryHardBot):
-                continue
-            candidate = next(
-                (pid for pid, p in game.players.items()
-                 if p.is_bot and p.bot_difficulty == difficulty),
-                None,
-            )
-            if candidate:
-                vh      = strategy
-                bot_pid = candidate
-                break
-
-        if bot_pid is None:
-            return
-
-        mem = vh._memory.get(bot_pid)
-        # Para ExpertBot: si no tiene global_mem propio, usar el de ExpertBot
-        global_mem = vh._memory.get("__global__")
-        if global_mem is None:
-            vh_fallback = bot_module._REGISTRY.get("expert")
-            if isinstance(vh_fallback, bot_module.ExpertBot) and vh_fallback is not vh:
-                global_mem = vh_fallback._memory.get("__global__")
-        if mem is None:
+        if not learned:
             return
 
         try:
@@ -2005,7 +1981,7 @@ class GameManager:
             return
 
         # Para cada jugador humano con anon_id en esta partida,
-        # calcular el delta (mem - global_mem) y persistirlo
+        # persistir lo observado en ella
         try:
             async with pool.acquire() as conn:
                 async with conn.transaction():
@@ -2026,8 +2002,7 @@ class GameManager:
                             anon_id, player.name,
                         )
 
-                        current = mem.player_stats.get(anon_id)
-                        baseline = global_mem.player_stats.get(anon_id) if global_mem else None
+                        current = learned.get(anon_id)
 
                         if current is None:
                             continue
@@ -2035,12 +2010,8 @@ class GameManager:
                         # -- bid stats delta --
                         for face in range(1, 7):
                             for bucket in range(1, 4):
-                                cur_t  = current.face_bid_counts.get(face, 0)
-                                cur_b  = current.face_bluff_counts.get(face, 0)
-                                bas_t  = baseline.face_bid_counts.get(face, 0) if baseline else 0
-                                bas_b  = baseline.face_bluff_counts.get(face, 0) if baseline else 0
-                                delta_t = max(0, cur_t - bas_t)
-                                delta_b = max(0, cur_b - bas_b)
+                                delta_t = current.face_bid_counts.get(face, 0)
+                                delta_b = current.face_bluff_counts.get(face, 0)
 
                                 if delta_t == 0:
                                     continue
@@ -2054,14 +2025,10 @@ class GameManager:
 
                                 # Time deltas (only meaningful for bucket=2 representative row)
                                 if bucket == 2:
-                                    bas_bts = baseline.bid_time_bluff_sum if baseline else 0.0
-                                    bas_btn = baseline.bid_time_bluff_n   if baseline else 0
-                                    bas_tts = baseline.bid_time_truth_sum if baseline else 0.0
-                                    bas_ttn = baseline.bid_time_truth_n   if baseline else 0
-                                    d_bts = max(0.0, current.bid_time_bluff_sum - bas_bts)
-                                    d_btn = max(0,   current.bid_time_bluff_n   - bas_btn)
-                                    d_tts = max(0.0, current.bid_time_truth_sum - bas_tts)
-                                    d_ttn = max(0,   current.bid_time_truth_n   - bas_ttn)
+                                    d_bts = current.bid_time_bluff_sum
+                                    d_btn = current.bid_time_bluff_n
+                                    d_tts = current.bid_time_truth_sum
+                                    d_ttn = current.bid_time_truth_n
                                 else:
                                     d_bts = d_btn = d_tts = d_ttn = 0
 
@@ -2085,12 +2052,9 @@ class GameManager:
                                 )
 
                         # -- paso stats delta --
-                        bas_pc  = baseline.paso_count       if baseline else 0
-                        bas_pb  = baseline.paso_bluff_count if baseline else 0
-                        bas_pds = baseline.paso_dice_sum    if baseline else 0
-                        delta_pc  = max(0, current.paso_count       - bas_pc)
-                        delta_pb  = max(0, current.paso_bluff_count - bas_pb)
-                        delta_pds = max(0, current.paso_dice_sum    - bas_pds)
+                        delta_pc  = current.paso_count
+                        delta_pb  = current.paso_bluff_count
+                        delta_pds = current.paso_dice_sum
                         if delta_pc > 0:
                             await conn.execute(
                                 """
@@ -2268,7 +2232,9 @@ class GameManager:
                 await asyncio.sleep(DISCONNECT_GRACE_SECONDS)
                 self._cancel_turn_timeout(room_id)
                 self._cancel_disconnect_resolution_for_room(room_id)
-                self.games.pop(room_id, None)
+                game = self.games.pop(room_id, None)
+                if game:
+                    bot_engine.forget_bots([pid for pid, p in game.players.items() if p.is_bot])
                 self.connections.pop(room_id, None)
                 self.hosts.pop(room_id, None)
                 self.admin_sessions.pop(room_id, None)

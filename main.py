@@ -9,9 +9,16 @@ from html import escape
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
+from starlette.applications import Starlette
+from starlette.datastructures import FormData, UploadFile
+from starlette.exceptions import HTTPException
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.routing import Mount, Route, WebSocketRoute
+from starlette.staticfiles import StaticFiles
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from game.manager import GameManager
 from game.db import get_pool, close_pool
@@ -42,8 +49,36 @@ from game.audio_clips import (
 
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="Dudo")
-@app.middleware("http")
+# Las rutas se registran con @route; la aplicación se arma al final del archivo.
+_routes: list = []
+
+
+def route(path: str, methods: tuple[str, ...] = ("GET",)):
+    def register(endpoint):
+        _routes.append(Route(path, endpoint, methods=list(methods)))
+        return endpoint
+    return register
+
+
+def _required(value, name: str) -> str:
+    if not isinstance(value, str):
+        raise HTTPException(status_code=422, detail=f"Falta {name}")
+    return value
+
+
+def _integer(value, name: str) -> int:
+    try:
+        return int(_required(value, name))
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"{name} debe ser un número entero") from None
+
+
+async def _http_error(_request: Request, exc: HTTPException) -> Response:
+    if exc.status_code in (204, 304):
+        return Response(status_code=exc.status_code, headers=exc.headers)
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+
 async def _security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -58,8 +93,6 @@ async def _security_headers(request: Request, call_next):
             response.headers.setdefault("Cache-Control", "public, max-age=3600")
     return response
 
-
-app.mount("/static", StaticFiles(directory="static"), name="static")
 
 def normalize_room_id(room_id: str) -> str:
     """Los códigos de sala no distinguen mayúsculas de minúsculas (máx. 20 caracteres)."""
@@ -142,15 +175,12 @@ async def _shutdown():
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(_app: Starlette):
     await _startup()
     try:
         yield
     finally:
         await _shutdown()
-
-
-app.router.lifespan_context = lifespan
 
 
 CANONICAL_URL = os.getenv("CANONICAL_URL", "https://dudo.igna.cl").rstrip("/")
@@ -251,8 +281,9 @@ def _build_index_with_dynamic_meta(request: Request, room_id: str | None = None)
     return html
 
 
-@app.api_route("/", methods=["GET", "HEAD"])
-async def root(request: Request, sala: str | None = None):
+@route("/")
+async def root(request: Request):
+    sala = request.query_params.get("sala")
     room_id = normalize_room_id(sala)[:20] if sala else None
     return HTMLResponse(_build_index_with_dynamic_meta(request, room_id))
 
@@ -290,22 +321,22 @@ _SEO_ALIASES = {
 
 
 def _register_seo_page(slug: str) -> None:
-    async def _page():
+    async def _page(_request: Request):
         return FileResponse(
             _PAGES_DIR / f"{slug}.html",
             media_type="text/html",
             headers={"Cache-Control": "public, max-age=3600"},
         )
 
-    app.add_api_route(f"/{slug}", _page, methods=["GET", "HEAD"], include_in_schema=False)
+    route(f"/{slug}")(_page)
 
 
 def _register_seo_alias(alias: str, target: str) -> None:
-    async def _redirect():
+    async def _redirect(_request: Request):
         return RedirectResponse(f"/{target}", status_code=301)
 
     for path in (f"/{alias}", f"/{alias}/"):
-        app.add_api_route(path, _redirect, methods=["GET"], include_in_schema=False)
+        route(path)(_redirect)
 
 
 for _slug in _SEO_PAGES:
@@ -314,29 +345,30 @@ for _alias, _target in _SEO_ALIASES.items():
     _register_seo_alias(_alias, _target)
 
 
-@app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
-async def robots_txt():
+@route("/robots.txt")
+async def robots_txt(_request: Request):
     return FileResponse(Path(__file__).resolve().parent / "static" / "robots.txt", media_type="text/plain")
 
 
-@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
-async def favicon():
+@route("/favicon.ico")
+async def favicon(_request: Request):
     return RedirectResponse("/static/favicon.svg", status_code=301)
 
 
-@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
-async def sitemap_xml():
+@route("/sitemap.xml")
+async def sitemap_xml(_request: Request):
     return FileResponse(Path(__file__).resolve().parent / "static" / "sitemap.xml", media_type="application/xml")
 
 
-@app.get("/api/audio_clips/system")
-async def get_system_audio_clips_api():
+@route("/api/audio_clips/system")
+async def get_system_audio_clips_api(_request: Request):
     return JSONResponse({"clips": get_system_audio_clips()})
 
 
-@app.get("/api/player/{anon_id}/audio_clips")
-async def get_player_audio_clips_api(anon_id: str, room_id: str):
-    normalized_anon_id = normalize_anon_id(anon_id)
+@route("/api/player/{anon_id}/audio_clips")
+async def get_player_audio_clips_api(request: Request):
+    room_id = _required(request.query_params.get("room_id"), "room_id")
+    normalized_anon_id = normalize_anon_id(request.path_params["anon_id"])
     if not normalized_anon_id:
         raise HTTPException(status_code=400, detail="anon_id inválido")
 
@@ -361,18 +393,24 @@ async def get_player_audio_clips_api(anon_id: str, room_id: str):
     })
 
 
-@app.post("/api/player/{anon_id}/audio_clips")
-async def upload_player_audio_clip_api(
-    anon_id: str,
-    room_id: str = Form(...),
-    slot: int = Form(...),
-    label: str = Form(...),
-    emoji: str = Form("🎵"),
-    color: str | None = Form(None),
-    display_name: str = Form(""),
-    level: int = Form(1),
-    file: UploadFile = File(...),
-):
+@route("/api/player/{anon_id}/audio_clips", methods=("POST",))
+async def upload_player_audio_clip_api(request: Request):
+    async with request.form() as form:
+        return await _upload_player_audio_clip(request.path_params["anon_id"], form)
+
+
+async def _upload_player_audio_clip(anon_id: str, form: FormData) -> Response:
+    room_id = _required(form.get("room_id"), "room_id")
+    slot = _integer(form.get("slot"), "slot")
+    label = _required(form.get("label"), "label")
+    emoji = form.get("emoji", "🎵")
+    color = form.get("color")
+    display_name = _required(form.get("display_name", ""), "display_name")
+    level = _integer(form.get("level", "1"), "level")
+    file = form.get("file")
+    if not isinstance(file, UploadFile):
+        raise HTTPException(status_code=422, detail="Falta el archivo")
+
     normalized_anon_id = normalize_anon_id(anon_id)
     if not normalized_anon_id:
         raise HTTPException(status_code=400, detail="anon_id inválido")
@@ -443,9 +481,11 @@ async def upload_player_audio_clip_api(
     })
 
 
-@app.delete("/api/player/{anon_id}/audio_clips/{slot}")
-async def delete_player_audio_clip_api(anon_id: str, slot: int, room_id: str):
-    normalized_anon_id = normalize_anon_id(anon_id)
+@route("/api/player/{anon_id}/audio_clips/{slot}", methods=("DELETE",))
+async def delete_player_audio_clip_api(request: Request):
+    slot = _integer(request.path_params["slot"], "slot")
+    room_id = _required(request.query_params.get("room_id"), "room_id")
+    normalized_anon_id = normalize_anon_id(request.path_params["anon_id"])
     if not normalized_anon_id:
         raise HTTPException(status_code=400, detail="anon_id inválido")
 
@@ -468,8 +508,10 @@ async def delete_player_audio_clip_api(anon_id: str, slot: int, room_id: str):
     return JSONResponse({"ok": True, "deleted": deleted})
 
 
-@app.get("/api/audio_clips/{clip_id}/stream")
-async def stream_audio_clip_api(clip_id: int, room_id: str):
+@route("/api/audio_clips/{clip_id}/stream")
+async def stream_audio_clip_api(request: Request):
+    clip_id = _integer(request.path_params["clip_id"], "clip_id")
+    room_id = _required(request.query_params.get("room_id"), "room_id")
     try:
         pool = await get_pool()
         row = await fetch_audio_clip_binary(pool, clip_id)
@@ -505,15 +547,15 @@ def _load_admin_html() -> str:
     return _ADMIN_HTML
 
 
-@app.get("/admin")
-async def admin_page():
+@route("/admin")
+async def admin_page(_request: Request):
     if not DEBUG_MODE:
         return HTMLResponse("<h1>404 Not Found</h1>", status_code=404)
     return HTMLResponse(_load_admin_html())
 
 
-@app.get("/healthz", include_in_schema=False)
-async def healthz():
+@route("/healthz")
+async def healthz(_request: Request):
     """Estado del servicio. `db: false` es modo degradado: se juega, pero sin guardar."""
     return JSONResponse({"ok": True, "db": _db_ok})
 
@@ -530,9 +572,8 @@ async def _handle_ws_message(room_id: str, player_id: str, message: dict) -> Non
         log.exception("[ws] error procesando %r en %s", message.get("type"), room_id)
 
 
-@app.websocket("/ws/{room_id}")
-async def websocket_endpoint(websocket: WebSocket, room_id: str):
-    room_id = normalize_room_id(room_id)
+async def websocket_endpoint(websocket: WebSocket):
+    room_id = normalize_room_id(websocket.path_params["room_id"])
     session_player_id = str(uuid.uuid4())[:8]
     await manager.connect(websocket, room_id, session_player_id)
     challenges: set[asyncio.Task] = set()  # referencias para que no se recolecten a medias
@@ -573,9 +614,10 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
             await manager.disconnect(room_id, current_player_id)
 
 
-@app.get("/api/player/{anon_id}")
-async def get_player(anon_id: str):
+@route("/api/player/{anon_id}")
+async def get_player(request: Request):
     """Return persistent stats for a player identified by their anonymous ID."""
+    anon_id = request.path_params["anon_id"]
     try:
         pool = await get_pool()
     except Exception:
@@ -599,3 +641,15 @@ async def get_player(anon_id: str):
     if row is None:
         return JSONResponse({"found": False})
     return JSONResponse({"found": True, **dict(row)})
+
+
+app = Starlette(
+    routes=[
+        *_routes,
+        WebSocketRoute("/ws/{room_id}", websocket_endpoint),
+        Mount("/static", StaticFiles(directory="static"), name="static"),
+    ],
+    middleware=[Middleware(BaseHTTPMiddleware, dispatch=_security_headers)],
+    exception_handlers={HTTPException: _http_error},
+    lifespan=lifespan,
+)

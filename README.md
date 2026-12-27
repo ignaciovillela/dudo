@@ -43,7 +43,7 @@ Dudo (del español "yo dudo") se juega en toda Sudamérica con distintos nombres
 
 ## Stack
 
-FastAPI + WebSockets · PostgreSQL (asyncpg) · frontend vanilla en HTML/CSS/JS servido por FastAPI · mesa 3D con Three.js (`static/table3d.js`) · Docker.
+Starlette + WebSockets · PostgreSQL (asyncpg) · frontend vanilla en HTML/CSS/JS servido por Starlette · mesa 3D con Three.js (`static/table3d.js`) · Docker.
 
 ## Ejecutar en local
 

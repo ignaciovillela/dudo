@@ -936,6 +936,36 @@ class _PlayerStats:
     def time_sample_count(self) -> int:
         return self.bid_time_bluff_n + self.bid_time_truth_n
 
+    _COUNTERS = ("bids_total", "bids_bluff", "copy_count", "total_rounds",
+                 "paso_count", "paso_bluff_count", "paso_dice_sum",
+                 "bid_time_bluff_sum", "bid_time_bluff_n",
+                 "bid_time_truth_sum", "bid_time_truth_n")
+    _BREAKDOWNS = ("face_bid_counts", "face_bluff_counts",
+                   "qty_bucket_counts", "qty_bucket_bluff")
+
+    def since(self, base: "_PlayerStats | None") -> "_PlayerStats":
+        """Lo observado después de `base` (todo, si no había nada antes)."""
+        base = base or _PlayerStats()
+        delta = _PlayerStats()
+        for name in self._COUNTERS:
+            setattr(delta, name, max(0, getattr(self, name) - getattr(base, name)))
+        for name in self._BREAKDOWNS:
+            before = getattr(base, name)
+            getattr(delta, name).update(
+                {k: max(0, n - before.get(k, 0)) for k, n in getattr(self, name).items()})
+        return delta
+
+    def add(self, delta: "_PlayerStats") -> None:
+        # Los tiempos no se acumulan: _get_mem no los copia, así que cada partida parte de
+        # cero y sumarlos aquí haría que `since` los descontara dos veces.
+        for name in self._COUNTERS:
+            if not name.startswith("bid_time_"):
+                setattr(self, name, getattr(self, name) + getattr(delta, name))
+        for name in self._BREAKDOWNS:
+            mine = getattr(self, name)
+            for k, n in getattr(delta, name).items():
+                mine[k] += n
+
     def merge_from_db(self, row: dict) -> None:
         """Fusiona una fila de player_bid_stats desde la DB (acumula, no reemplaza)."""
         face   = row["face"]
@@ -1126,6 +1156,10 @@ class VeryHardBot(BotStrategy):
             return {"action": "calzo", "gavilan": True}
 
         return self._NO_ACTION
+
+    def forget(self, bot_id: str) -> None:
+        """Descarta todo lo que este bot tenía en memoria."""
+        self._memory.pop(bot_id, None)
 
     def _get_mem(self, bot_id: str, game: "Game") -> "_BotMemory":
         """
@@ -1854,6 +1888,12 @@ class ExpertBot(VeryHardBot):
 
     # ------------------------------------------------------------------ IGPS / Nash
 
+    def forget(self, bot_id: str) -> None:
+        super().forget(bot_id)
+        self._igps.pop(bot_id, None)
+        self._nash.pop(bot_id, None)
+        self._igps_watermark.pop(bot_id, None)
+
     def _get_igps(self, bot_id: str, player_key: str) -> InGamePlayerState:
         d = self._igps[bot_id]
         if player_key not in d:
@@ -2500,6 +2540,40 @@ def decide_direction(game: "Game", bot_id: str) -> str | None:
         return None
     strategy = _REGISTRY.get(player.bot_difficulty, _REGISTRY["medium"])
     return strategy.decide_direction(game, bot_id)
+
+
+def forget_bots(bot_ids) -> None:
+    """Libera la memoria de bots que ya no juegan. Cada bot tiene un id nuevo, así que sin
+    esto lo que guardaron queda ocupado hasta reiniciar el servidor."""
+    for strategy in _REGISTRY.values():
+        if isinstance(strategy, VeryHardBot):
+            for bot_id in bot_ids:
+                strategy.forget(bot_id)
+
+
+def finish_match(game: "Game") -> dict[str, _PlayerStats]:
+    """
+    Cierra la partida para los bots: devuelve lo aprendido de cada humano (por anon_id), lo
+    suma a la memoria global para las partidas siguientes y libera a los bots.
+    """
+    learned: dict[str, _PlayerStats] = {}
+    known = _REGISTRY["very_hard"]._memory["__global__"].player_stats
+    # Basta con lo que vio un bot: todos ven las mismas apuestas.
+    for difficulty in ("expert", "very_hard"):
+        bot_id = next((pid for pid, p in game.players.items()
+                       if p.is_bot and p.bot_difficulty == difficulty), None)
+        mem = _REGISTRY[difficulty]._memory.get(bot_id)
+        if mem is None:
+            continue
+        for player in game.players.values():
+            if player.is_bot or not player.anon_id or player.anon_id not in mem.player_stats:
+                continue
+            delta = mem.player_stats[player.anon_id].since(known.get(player.anon_id))
+            known[player.anon_id].add(delta)
+            learned[player.anon_id] = delta
+        break
+    forget_bots([pid for pid, p in game.players.items() if p.is_bot])
+    return learned
 
 
 def notify_reveal(game: "Game", result: dict):
