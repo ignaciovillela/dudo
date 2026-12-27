@@ -197,6 +197,8 @@
   }
 
   // ── Escena ───────────────────────────────────────────────────────────────
+  const CUP_DOWN_MS = 380;
+
   class Table3DScene {
     constructor(THREE, host) {
       this.T = THREE;
@@ -503,6 +505,19 @@
       const rects = snap.seats.filter((x) => x.w && x.h).map((x) => ({
         x0: x.x - x.w / 2 - 6, x1: x.x + x.w / 2 + 6, y0: x.y - x.h / 2 - 6, y1: x.y + x.h / 2 + 6,
       }));
+      // Zonas fijas (no dependen de la ronda) para que los cachos no salten de lugar:
+      // el cuadro central de apuesta y reveal, y la fila de mis dados.
+      if (snap.center) rects.push(snap.center);
+      const mineMax = (snap.myDice || []).length + (snap.myLost || 0);
+      if (mineMax) {
+        const cols = mineMax > 5 && this.W < this.H ? Math.ceil(mineMax / 2) : mineMax;
+        const rows = Math.ceil(mineMax / cols);
+        const half = (cols / 2) * L.die * 1.32;
+        const [x0] = this.groundToScreen(new this.T.Vector3(-half, 0, L.myZ));
+        const [x1, y1] = this.groundToScreen(new this.T.Vector3(half, 0, L.myZ + L.die * 0.6));
+        const [, y0] = this.groundToScreen(new this.T.Vector3(0, L.die, L.myZ - (rows - 0.5) * L.die * 1.32));
+        rects.push({ x0, x1, y0, y1 });
+      }
       const probe = new this.T.Vector3();
       const covered = (x, y, z) => {
         probe.set(x, y, z);
@@ -523,25 +538,32 @@
         const len = Math.hypot(ux, uz) || 1;
         ux /= len; uz /= len;
         const r = L.oppDie * 1.6;
-        const lostCountN = lostCount;
         let tx = -uz, tz = ux;
         if (tz < 0 || (tz === 0 && tx < 0)) { tx = -tx; tz = -tz; }
-        const side = r + L.oppDie * (lostCountN > 2 ? 1.9 : 1.4);
-        let k = snap.isSpectator ? 0.62 : 0.6;
-        for (; k > 0.37; k -= 0.02) {
-          const gx = ux * L.rx * k, gz = L.cz + uz * L.rz * k;
-          const pts = [
-            [gx + ux * r * 1.05, 0, gz + uz * r * 1.05],
-            [gx + ux * r * 0.85, r * 1.45, gz + uz * r * 0.85],
-            [gx, r * 1.45, gz],
-            [gx + tx * r, 0, gz + tz * r],
-            [gx - tx * r, 0, gz - tz * r],
-          ];
-          if (lostCountN) {
+        const side = r + L.oppDie * 1.9;
+        // Prueba lugares cerca de su carta (más adentro o corridos por el borde) y se queda
+        // con el que menos tapan las cartas, el cuadro central y mis dados.
+        const k0 = snap.isSpectator ? 0.62 : 0.6;
+        const angle = Math.atan2(uz, ux);
+        let k = k0, best = Infinity;
+        for (let tryK = k0 + 0.12; tryK > 0.37; tryK -= 0.04) {
+          for (const turn of [0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36]) {
+            const vx = Math.cos(angle + turn), vz = Math.sin(angle + turn);
+            const gx = vx * L.rx * tryK, gz = L.cz + vz * L.rz * tryK;
+            const pts = [
+              [gx + vx * r * 1.05, 0, gz + vz * r * 1.05],
+              [gx + vx * r * 0.85, r * 1.45, gz + vz * r * 0.85],
+              [gx, r * 1.45, gz], [gx, 0, gz],
+              [gx + r, 0, gz], [gx - r, 0, gz],
+            ];
+            // Siempre se reserva el lugar de los perdidos: si dependiera de cuántos hay,
+            // el cacho saltaría de sitio al perder el primero.
             const lx = gx + tx * side, lz = gz + tz * side, e = L.oppDie * 1.3;
-            pts.push([lx, 0, lz], [lx + tx * e, 0, lz + tz * e], [lx + ux * e, 0, lz + uz * e], [lx - ux * e, 0, lz - uz * e]);
+            pts.push([lx, 0, lz], [lx + e, 0, lz], [lx - e, 0, lz]);
+            const hidden = pts.filter((q) => covered(q[0], q[1], q[2])).length;
+            const score = hidden * 10 + Math.abs(turn) * 4 + Math.abs(tryK - k0) * 6;
+            if (score < best) { best = score; k = tryK; ux = vx; uz = vz; }
           }
-          if (!pts.some((q) => covered(q[0], q[1], q[2]))) break;
         }
         s.group.position.set(ux * L.rx * k, 0, L.cz + uz * L.rz * k);
         s.out = { x: ux, z: uz };
@@ -558,16 +580,12 @@
         const values = seat.revealed?.length ? seat.revealed : Array(seat.diceCount).fill(0);
         const key = values.join(',');
         if (key !== s.diceKey) {
-          s.diceKey = key;
-          for (const d of s.dice) s.diceGroup.remove(d);
-          const offs = this._clusterOffsets(values.length);
-          s.dice = values.map((v, i) => {
-            const d = this._makeDie(v || 1 + ((i * 2) % 6), L.oppDie);
-            d.position.set(offs[i][0] * L.oppDie, 0, offs[i][1] * L.oppDie);
-            s.diceGroup.add(d);
-            return d;
-          });
+          // Mientras el cacho baja se siguen viendo los dados del reveal: los nuevos
+          // se ponen cuando ya está abajo.
+          if (!seat.revealed?.length && s.liftT > 0.01 && !instant) s.nextDice = values;
+          else this._setSeatDice(s, values);
         } else {
+          s.nextDice = null;
           for (const d of s.dice) {
             d.userData.mesh.scale.setScalar(L.oppDie);
             d.userData.mesh.position.y = L.oppDie / 2;
@@ -584,8 +602,11 @@
         } else if (instant) {
           this._applyCup(s, lift ? 1 : 0);
         }
-        if ((opts.rollMine || opts.shakeCups) && !lift && !instant) this._shakeCup(s, idx * 50);
-        s.diceGroup.visible = s.lifted && s.liftT > 0.01;
+        // Se sacude recién cuando terminó de bajar.
+        if ((opts.rollMine || opts.shakeCups) && !lift && !instant) {
+          this._shakeCup(s, idx * 50 + (s.liftT > 0.01 ? CUP_DOWN_MS : 0));
+        }
+        s.diceGroup.visible = s.liftT > 0.01;
       });
       for (const [pid, s] of this.seats) {
         if (!alive.has(pid)) {
@@ -627,6 +648,35 @@
       this.myLost.lostGroup.position.set(mine.length ? rowHalf + L.oppDie * 2.4 : 0, 0, L.myZ);
     }
 
+    _setSeatDice(s, values) {
+      const size = this.layout.oppDie;
+      s.diceKey = values.join(',');
+      s.nextDice = null;
+      for (const d of s.dice) s.diceGroup.remove(d);
+      const offs = this._clusterOffsets(values.length);
+      s.dice = values.map((v, i) => {
+        const d = this._makeDie(v || 1 + ((i * 2) % 6), size);
+        d.position.set(offs[i][0] * size, 0, offs[i][1] * size);
+        s.diceGroup.add(d);
+        return d;
+      });
+    }
+
+    // Dónde se ven en pantalla los dados de un jugador (null: los propios).
+    dicePoint(pid, recovered) {
+      const L = this.layout;
+      if (!L) return null;
+      const s = pid === null ? null : this.seats.get(pid);
+      if (pid !== null && !s) return null;
+      const at = s ? s.group.position.clone() : new this.T.Vector3(0, L.die / 2, L.myZ);
+      // Un dado recuperado llega al montón de los perdidos, no encima de los que quedan.
+      if (recovered && s) at.add(s.lostGroup.position);
+      else if (recovered && this.myLost) at.x = this.myLost.lostGroup.position.x;
+      const [x, y] = this.groundToScreen(at);
+      const box = this.renderer.domElement.getBoundingClientRect();
+      return { x: box.left + x, y: box.top + y };
+    }
+
     _placeMyDice() {
       const L = this.layout;
       const n = this.myDice.length;
@@ -645,31 +695,40 @@
       this.requestRender();
     }
 
+    // Cada dado entra desde el borde de la mesa del jugador, girando, y cae en su lugar.
+    // Antes de salir no se ve: si no, quedaba flotando inmóvil a la espera de su turno.
     _rollMyDice() {
       const T = this.T;
+      const spinAxis = new T.Vector3(1, 0, 0);
       this.myDice.forEach((d, i) => {
         const { mesh, shadow, size, value } = d.userData;
+        const rollId = d.userData.rollId = (d.userData.rollId || 0) + 1;
         const endQ = this._faceUpQuat(value, (Math.random() - 0.5) * 0.6);
         const startQ = new T.Quaternion().setFromEuler(new T.Euler(
-          Math.random() * Math.PI * 4, Math.random() * Math.PI * 4, Math.random() * Math.PI * 4));
-        const fromX = (Math.random() - 0.5) * size * 2;
-        const fromZ = -size * (2 + Math.random() * 1.5);
-        const fromY = size * (3 + Math.random() * 1.5);
+          Math.random() * Math.PI * 2, Math.random() * Math.PI * 2, Math.random() * Math.PI * 2));
+        const spin = new T.Quaternion();
+        const fromX = (Math.random() - 0.5) * size;
+        const fromZ = size * (1.7 + Math.random() * 0.5);
+        const fromY = size * (1.7 + Math.random() * 0.5);
+        const shadowSize = size * 1.7;
         d.userData.rolling = true;
-        mesh.quaternion.copy(startQ);
-        mesh.position.set(fromX, fromY, fromZ);
-        this._tween(720, i * 70, (t) => {
+        mesh.visible = shadow.visible = false;
+        this._tween(620, i * 45, (t) => {
+          if (d.userData.rollId !== rollId) return;
           const k = easeOutCubic(t);
-          mesh.position.x = fromX * (1 - k);
-          mesh.position.z = fromZ * (1 - k);
-          mesh.position.y = size / 2 + (fromY - size / 2) * (1 - easeOutBounce(t));
-          mesh.quaternion.copy(startQ).slerp(endQ, k);
-          shadow.position.x = mesh.position.x;
-          shadow.position.z = mesh.position.z;
+          const height = (fromY - size / 2) * (1 - easeOutBounce(t));
+          mesh.visible = shadow.visible = true;
+          mesh.position.set(fromX * (1 - k), size / 2 + height, fromZ * (1 - k));
+          spin.setFromAxisAngle(spinAxis, -(1 - k) * Math.PI * 2.5);
+          mesh.quaternion.copy(startQ).slerp(endQ, k).premultiply(spin);
+          shadow.position.set(mesh.position.x, 0.002, mesh.position.z);
+          shadow.scale.setScalar(shadowSize * (1 - Math.min(0.5, height / size * 0.25)));
         }, () => {
+          if (d.userData.rollId !== rollId) return;
           mesh.position.set(0, size / 2, 0);
           mesh.quaternion.copy(endQ);
           shadow.position.set(0, 0.002, 0);
+          shadow.scale.setScalar(shadowSize);
           d.userData.rolling = false;
         });
       });
@@ -683,15 +742,24 @@
       s.cupPivot.position.set(out.x * r * 1.3 * t, r * 1.5 * Math.sin(t * Math.PI / 2), out.z * r * 1.3 * t);
       s.cupPivot.rotation.set(out.z * 0.55 * t, 0, -out.x * 0.55 * t);
       s.shadow.position.set(out.x * r * 1.3 * t, 0.003, out.z * r * 1.3 * t);
-      s.diceGroup.visible = s.lifted && t > 0.01;
+      s.diceGroup.visible = t > 0.01;
     }
 
     _animateCup(s, up, delay) {
       if (!delay && reduceMotion) { this._applyCup(s, up ? 1 : 0); return; }
-      const from = s.liftT;
       const to = up ? 1 : 0;
-      this._tween(up ? 480 : 380, delay, (t) => this._applyCup(s, from + (to - from) * easeInOutQuad(t)),
-        () => this._applyCup(s, to));
+      // Solo manda la última animación pedida: subir y bajar a la vez hacía temblar el cacho.
+      const id = s.cupAnim = (s.cupAnim || 0) + 1;
+      let from = null;
+      this._tween(up ? 480 : CUP_DOWN_MS, delay, (t) => {
+        if (s.cupAnim !== id) return;
+        if (from === null) from = s.liftT;
+        this._applyCup(s, from + (to - from) * easeInOutQuad(t));
+      }, () => {
+        if (s.cupAnim !== id) return;
+        this._applyCup(s, to);
+        if (!up && s.nextDice) this._setSeatDice(s, s.nextDice);
+      });
     }
 
     _shakeCup(s, delay) {
@@ -771,6 +839,11 @@
         this._scene = null;
       }
       this._notify();
+    },
+
+    // Centro en pantalla de los dados de un jugador, o null si no hay mesa 3D.
+    dicePoint(pid, recovered = false) {
+      return this.isActive() ? this._scene.dicePoint(pid, recovered) : null;
     },
 
     sync(snapshot, opts) {

@@ -342,6 +342,7 @@ class GameManager:
         await self._send(room_id, player_id, {
             "type": "connected",
             "player_id": player_id,
+            "max_players": MAX_PLAYERS,
             "room_id": room_id,
             "challenge_guard_ms": CHALLENGE_GUARD_MS,
             "challenge_consecutive_ms": CHALLENGE_CONSECUTIVE_MS,
@@ -788,6 +789,11 @@ class GameManager:
                 "type": "error",
                 "message": f"Demasiados jugadores para iniciar (máx. {MAX_PLAYERS}). Algunos deben pasarse a espectadores.",
             })
+        if len(game.players) > MAX_PLAYERS:
+            # Los que se fueron del lobby no se sientan si la mesa ya está completa.
+            for pid in [pid for pid, p in game.players.items() if not p.is_bot and not p.connected]:
+                del game.players[pid]
+                game.player_order.remove(pid)
         await self._begin_game(room_id, game)
 
     async def _h_set_rules(self, room_id, player_id, game, msg):
@@ -887,7 +893,8 @@ class GameManager:
         if self._host_id(room_id, game) != player_id:
             return await self._send(room_id, player_id,
                                     {"type": "error", "message": "Solo el anfitrión puede agregar bots"})
-        if len(game.players) >= MAX_PLAYERS:
+        # Los humanos desconectados no juegan, así que no ocupan cupo.
+        if sum(p.is_bot or p.connected for p in game.players.values()) >= MAX_PLAYERS:
             return await self._send(room_id, player_id,
                                     {"type": "error", "message": f"Sala llena (máx. {MAX_PLAYERS})"})
 

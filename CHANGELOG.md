@@ -16,6 +16,22 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.5.1] - 2026-12-26
+
+### Fixed
+- **Animaciones**, revisadas cuadro a cuadro en 3D y 2D:
+  - El dado perdido y los emojis lanzados hacia ti salían o terminaban en la esquina de la pantalla.
+  - Tus dados quedaban congelados en el aire, lejos de su sombra. Ahora entran rodando desde tu lado.
+  - Los dados de los rivales desaparecían con el cacho todavía arriba, y el cacho podía saltar de lugar al perder el primer dado.
+  - En 2D los dados del reveal se veían, desaparecían y volvían a aparecer.
+  - El dado recuperado cae en el montón de los perdidos y ya no cambia de tamaño a saltos; tampoco los emojis al caer.
+  - "¡DUDO!" y los globos de chat salían descentrados; los globos se cortaban al cambiar el turno.
+  - La flecha de cambio de sentido aparece centrada en la mesa.
+  - En el lobby solo se anima quien llega, no toda la lista.
+- **Mesa llena** (6 jugadores): los dados de los rivales más cercanos quedaban tapados por el cuadro central.
+- **Máximo de jugadores**: el lobby muestra el cupo, avisa cuántos deben pasar a espectador y no deja iniciar con gente de más. Quienes se desconectaron ya no ocupan cupo.
+- Los avisos ya no tapan la cuenta regresiva ni el "¡DUDO!".
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

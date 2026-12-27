@@ -873,8 +873,8 @@ select:focus { border-color: rgba(232,184,109,0.5); }
   border-radius: 12px;
   font-size: 0.9rem;
   transition: background 0.18s, border-color 0.18s;
-  animation: player-in 0.3s ease both;
 }
+.lobby-player-row.row-enter { animation: player-in 0.3s ease both; }
 .lobby-player-row:hover { background: rgba(255,255,255,0.055); }
 .lobby-player-row.inactive {
   border-color: rgba(192,57,43,0.55);
@@ -2091,8 +2091,11 @@ input.input-error {
   white-space: nowrap;
   pointer-events: none;
   z-index: 300;
-  animation: ef-in 0.15s ease forwards;
+  animation: sqc-in 0.15s ease forwards;
 }
+
+/* La carta propia está pegada al borde inferior: ahí el cartel salía cortado. */
+.my-area .player-action-badge { bottom: auto; top: -14px; }
 
 /* ── Emoji projectile (flying animation) ── */
 .emoji-projectile {
@@ -2142,10 +2145,11 @@ input.input-error {
   animation: badgePop 0.35s cubic-bezier(0.34,1.56,0.64,1) both;
 }
 
+/* Incluye el centrado: el transform de la animación reemplaza al del elemento. */
 @keyframes badgePop {
-  0%   { transform: scale(0.4); opacity: 0; }
-  70%  { transform: scale(1.15); opacity: 1; }
-  100% { transform: scale(1); }
+  0%   { transform: translateX(-50%) scale(0.4); opacity: 0; }
+  70%  { transform: translateX(-50%) scale(1.15); opacity: 1; }
+  100% { transform: translateX(-50%) scale(1); }
 }
 
 .player-action-badge.action-dudo {
@@ -3025,7 +3029,8 @@ input.input-error {
   60%  { transform: rotateY(-10deg) scale(1.05); opacity: 1; }
   100% { transform: rotateY(0deg) scale(1); opacity: 1; }
 }
-.die.revealed { animation: flip-in 0.35s ease-out forwards; }
+/* both: con la entrada escalonada, cada dado espera oculto en vez de verse y desaparecer. */
+.die.revealed { animation: flip-in 0.35s ease-out both; }
 
 /* rolling animation */
 @keyframes roll {
@@ -3235,6 +3240,7 @@ input.input-error {
 .bid-prob-low  { background: rgba(210,60,60,0.15);  color: #e07070; border: 1px solid rgba(210,60,60,0.3); }
 
 .bid-prob,
+.current-bid-prob:empty { display: none !important; }
 .current-bid-prob {
   position: relative;
   cursor: help;
@@ -3998,6 +4004,11 @@ input.input-error {
   transform: translateX(-50%) translateY(0);
 }
 .toast.error { background: var(--danger); }
+/* En la partida va sobre el panel lateral: al centro tapaba tu nombre y el ¡DUDO! */
+@media (min-width: 769px) {
+  #game-screen.active ~ .toast { left: auto; right: 12px; max-width: min(276px, 24vw); transform: translateY(20px); }
+  #game-screen.active ~ .toast.show { transform: translateY(0); }
+}
 
 .reconnect-banner {
   position: fixed;
@@ -4194,6 +4205,9 @@ input.input-error {
   .voice-toggle { bottom: auto; top: 12px; left: 124px; }
   /* El lobby empieza (y se desplaza) por debajo de esos botones, para que no lo tapen. */
   #lobby-screen { border-top: 48px solid transparent; }
+
+  /* Avisos en una línea al pie, para no tapar la cuenta regresiva del reveal. */
+  .toast { bottom: 8px; width: max-content; max-width: 94vw; padding: 8px 14px; font-size: 0.8rem; }
 
   /* ── Elementos no esenciales: ocultar para ganar espacio ── */
   #current-bid-prob { display: block; font-size: 0.65rem; }
