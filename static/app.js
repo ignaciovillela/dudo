@@ -6112,14 +6112,11 @@ function positionPlayers() {
     if (zone) {
       // El nombre arriba y, debajo, el lugar de su cacho y sus dados sobre la mesa.
       top += labelH / 2 - (labelH + zone.h) / 2;
-      // Sus perdidos, hacia el centro de la mesa: a un lado, o debajo si está arriba al medio
-      // (en pantallas bajas ahí no caben, y van al lado).
-      const middle = Math.abs(left - W / 2) < W * 0.1;
-      const lostBelow = middle && top < H / 2 && window.innerHeight >= 660;
-      const side = lostBelow ? 0 : left > W / 2 && !middle ? -1 : 1;
+      // A los lados el cacho va hacia el borde: sus perdidos salen hacia el centro de la mesa.
+      const side = Math.abs(left - W / 2) < W * 0.1 ? 0 : left > W / 2 ? -1 : 1;
       card._zone = {
         x: left - side * zone.die * 0.6, y: top + labelH / 2 + zone.h / 2 + zone.die * 0.24,
-        die: zone.die, lostDx: side * zone.die * 2.55, lostBelow,
+        die: zone.die,
       };
     } else card._zone = null;
     card.style.left = `${left}px`;
@@ -6210,6 +6207,19 @@ window.addEventListener('resize', () => {
 // ══════════════════════════════  MESA 3D  ══════════════════════════════════
 // static/table3d.js dibuja la mesa con Three.js debajo de esta interfaz.
 // Aquí solo se le pasa una foto del estado; si no está disponible, la mesa 2D sigue igual.
+// Lo que los dados perdidos no pueden tapar: nombres (con el aviso que les sale encima), apuesta y botones.
+function tableObstacles(table) {
+  const grow = (sel, top, rest = 3) => [...table.querySelectorAll(sel)].map(el => {
+    const r = el.getBoundingClientRect();
+    return r.width && r.height
+      ? { left: r.left - rest, top: r.top - top, right: r.right + rest, bottom: r.bottom + rest } : null;
+  }).filter(Boolean);
+  return [
+    ...grow('.player-card[data-pid]', 22),
+    ...grow('.bid-area, #turn-banner, #direction-indicator, #self-card, .table-view-toggle, .sound-control, #btn-voice, #btn-notif', 3),
+  ];
+}
+
 function syncTable3D(opts) {
   if (!window.Table3D?.isActive()) return;
   const table = document.querySelector('.game-table');
@@ -6240,6 +6250,7 @@ function syncTable3D(opts) {
     matchFace: S.phase === 'reveal' ? S.revealBidFace : null,
     acesWild: !S.obligado,
     seats,
+    avoid: tableObstacles(table),
   }, opts);
 }
 
