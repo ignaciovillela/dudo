@@ -1916,17 +1916,33 @@ function onJoined(msg) {
 }
 
 // ── Práctica contra bots (se lanza desde el final del manual) ──
-function startPracticeGame(bots = 2) {
+const SOLO_LEVEL_KEY = 'dudo_solo_level';
+function startSoloGame() {
+  const level = document.querySelector('input[name="solo-level"]:checked')?.value || 'easy';
+  try { localStorage.setItem(SOLO_LEVEL_KEY, level); } catch { /* sin almacenamiento */ }
+  startPracticeGame(3, level);
+}
+
+function restoreSoloLevel() {
+  let level = null;
+  try { level = localStorage.getItem(SOLO_LEVEL_KEY); } catch { /* sin almacenamiento */ }
+  const input = [...document.querySelectorAll('input[name="solo-level"]')].find(el => el.value === level);
+  if (input) input.checked = true;
+}
+restoreSoloLevel();
+
+function startPracticeGame(bots = 2, difficulty = 'easy') {
   if (S.roomId) { showToast('Ya estás en una sala'); return false; }
   const name = document.getElementById('inp-name').value.trim();
-  if (!name) { flagMissingField('inp-name', 'Escribe tu nombre para practicar'); return false; }
+  if (!name) { flagMissingField('inp-name', 'Escribe tu nombre para jugar'); return false; }
   S.practiceBots = bots;
+  S.practiceLevel = difficulty;
   createRoom();
   return true;
 }
 
 function setupPracticeRoom(bots) {
-  for (let i = 0; i < bots; i++) send({ type: 'add_bot', difficulty: 'easy' });
+  for (let i = 0; i < bots; i++) send({ type: 'add_bot', difficulty: S.practiceLevel || 'easy' });
   // El servidor limita la frecuencia de mensajes (set_rules/ready): esperar un poco
   // y recién entonces marcarse listo; onAllReady arranca la partida.
   setTimeout(() => {
@@ -2390,6 +2406,7 @@ function onTurn(msg) {
     notifyTurnIfHidden();
     if (VoiceState.active) { startVoice(); }
   } else {
+    resetBidInputs(); // dibuja las cantidades ya, para que nada se corra cuando me toque
     stopTurnTitleBlink();
     stopVoice();
   }
@@ -2510,7 +2527,14 @@ function onReveal(msg) {
   S.revealBidFace = (msg.action === 'paso') ? null : (msg.bid?.face ?? null);
   hideControls();
   // Quitar indicadores de turno activo
-  document.getElementById('turn-banner')?.classList.remove('my-turn', 'my-turn-entry');
+  const banner = document.getElementById('turn-banner');
+  if (banner) {
+    banner.classList.remove('my-turn', 'my-turn-entry');
+    banner.textContent = msg.action === 'calzo' ? '¡Calzo!' : '¡Dudo!';
+  }
+  if (!S.isSpectator) document.getElementById('wait-msg').textContent = 'Se destapan los dados';
+  updateBidButton();
+  updateBidProb();
   document.querySelector('.my-area')?.classList.remove('my-turn');
   document.getElementById('bid-panel')?.classList.remove('my-turn');
   // Mostrar dados revelados en la mesa
@@ -2593,8 +2617,7 @@ function onReveal(msg) {
   });
   const resultClass = result.endsWith('_CORRECTO') ? 'win' : 'lose';
 
-  document.getElementById('reveal-result').textContent = resultText;
-  document.getElementById('reveal-result').className = `reveal-result ${resultClass}`;
+  renderRevealResult(msg);
 
   log(resultText, resultClass);
 
@@ -2816,7 +2839,9 @@ function onGameOver(msg) {
     document.getElementById('go-winner').textContent = `${msg.loser_name} quedó como perdedor`;
   } else {
     document.getElementById('go-title').textContent = isWinner ? '¡Ganaste!' : 'Fin de la partida';
-    document.getElementById('go-winner').textContent = `${msg.winner_name} es el ganador`;
+    document.getElementById('go-winner').textContent = isWinner && msg.standings?.length > 1
+      ? `Le ganaste a ${msg.standings.length - 1} ${msg.standings.length === 2 ? 'rival' : 'rivales'}`
+      : `${msg.winner_name} es el ganador`;
   }
 
   // Build XP summary to show in overlay
@@ -2863,6 +2888,7 @@ function onGameOver(msg) {
     const showCalzo = !!(msg.rules?.calzo_recovers_on_turn);
     document.getElementById('go-standings').classList.toggle('show-calzo', showCalzo);
     document.getElementById('go-standings').style.display = '';
+    hideEmptyStatColumns(document.getElementById('go-standings'));
   } else if (goTbody) {
     document.getElementById('go-standings').style.display = 'none';
   }
@@ -2883,6 +2909,16 @@ function onGameOver(msg) {
     overlay.style.display = 'flex';
   }, Math.max(0, revealSeconds) * 1000);
   stopVoice();
+}
+
+// Una columna sin datos solo ocupa espacio (en el celular empujaba fuera a las que sí tienen).
+function hideEmptyStatColumns(table) {
+  const rows = [...table.querySelectorAll('tbody tr')];
+  table.querySelectorAll('thead th').forEach((th, i) => {
+    if (!th.classList.contains('stat-cell')) return;
+    const empty = rows.every(r => r.cells[i].textContent === '—');
+    [th, ...rows.map(r => r.cells[i])].forEach(cell => cell.classList.toggle('stat-empty', empty));
+  });
 }
 
 // Momentos destacados y títulos de la partida (los calcula el servidor).
@@ -3930,6 +3966,19 @@ function _efBuildPopup() {
     popup.appendChild(audios);
   }
 
+  // Solo para el anfitrión: aquí y no junto al nombre, donde se tocaba sin querer.
+  const kick = document.createElement('button');
+  kick.type = 'button';
+  kick.className = 'ef-kick';
+  kick.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const pid = _efPid;
+    _efHide();
+    if (pid && S.players[pid]) openKickConfirm(pid, S.players[pid].name);
+  });
+  popup.appendChild(kick);
+
   document.body.appendChild(popup);
   _efPopup = popup;
   return popup;
@@ -3971,6 +4020,11 @@ function _efRefreshPopupLocks() {
   if (phrases)  phrases.style.display  = isSelf ? '' : 'none';
   if (audioSep) audioSep.style.display = isSelf ? '' : 'none';
   if (audios)   audios.style.display   = isSelf ? '' : 'none';
+  const kick = _efPopup.querySelector('.ef-kick');
+  if (kick) {
+    kick.style.display = S.isHost && !isSelf ? '' : 'none';
+    kick.textContent = `Expulsar a ${S.players[_efPid]?.name || 'este jugador'}`;
+  }
   _efPopup.querySelectorAll('.ef-btn[data-emoji-level]').forEach(btn => {
     const needed = parseInt(btn.dataset.emojiLevel, 10);
     const locked = level < needed;
@@ -4275,6 +4329,59 @@ function renderRevealCount(msg) {
   el.className = 'reveal-count ' + (diff === 0 ? 'rc-exact' : diff > 0 ? 'rc-over' : 'rc-under');
   el.replaceChildren(main, sub);
   el.style.display = '';
+}
+
+// Qué pasó y qué significa para mí: "Dudaste a Sísifo y fallaste" / "Pierdes un dado".
+function renderRevealResult(msg) {
+  const el = document.getElementById('reveal-result');
+  if (!el) return;
+  const me = S.isSpectator ? null : S.playerId;
+  const nameOf = (id, fallback) => S.players[id]?.name || fallback || '';
+  const iChallenge = msg.challenger_id === me;
+  const challenger = nameOf(msg.challenger_id, msg.challenger_name);
+  const ok = msg.action === 'calzo' ? !!msg.calzo_success
+    : msg.action === 'paso' ? !msg.paso_valid : !msg.bid_holds;
+
+  let what;
+  if (msg.action === 'paso') {
+    const mine = !!msg.passer_id && msg.passer_id === me;
+    what = `${iChallenge ? 'Dudaste' : `${challenger} dudó`} ${mine ? 'tu paso' : `el paso de ${msg.passer_name}`}`;
+  } else {
+    const calzo = msg.action === 'calzo';
+    const mine = !!msg.bid?.player_id && msg.bid.player_id === me;
+    const verb = iChallenge ? (calzo ? 'Calzaste' : 'Dudaste') : (calzo ? 'calzó' : 'dudó');
+    const bidder = nameOf(msg.bid?.player_id, msg.bid?.player_name);
+    what = iChallenge ? `${verb} a ${bidder}`
+      : mine ? `${challenger} te ${verb}` : `${challenger} ${verb} a ${bidder}`;
+  }
+  what += iChallenge ? (ok ? ' y acertaste' : ' y fallaste') : (ok ? ' y acertó' : ' y falló');
+  if (msg.is_gavilan) what = `Gavilán: ${iChallenge ? what[0].toLowerCase() + what.slice(1) : what}`;
+
+  const effects = [];
+  if (msg.loser_id) {
+    const last = (S.players[msg.loser_id]?.dice_count ?? 1) <= 0;
+    const mine = msg.loser_id === me;
+    effects.push({
+      text: `${mine ? 'Pierdes' : `${nameOf(msg.loser_id, 'El rival')} pierde`} ${last ? (mine ? 'tu último dado' : 'su último dado') : 'un dado'}`,
+      tone: mine ? 'lose' : '',
+    });
+  }
+  if (msg.challenger_gained) {
+    effects.push({ text: `${iChallenge ? 'Recuperas' : `${challenger} recupera`} un dado`, tone: iChallenge ? 'win' : '' });
+  }
+  if (!effects.length) effects.push({ text: 'Nadie pierde dados', tone: '' });
+
+  const line = (className, text) => {
+    const div = document.createElement('div');
+    div.className = className;
+    div.textContent = text;
+    return div;
+  };
+  el.className = 'reveal-result';
+  el.replaceChildren(
+    line('rr-what', what),
+    ...effects.map(e => line(`rr-effect${e.tone ? ` rr-${e.tone}` : ''}`, e.text)),
+  );
 }
 
 function hideReveal() {
@@ -4609,7 +4716,7 @@ function renderLobbyPlayers() {
       if (p.is_bot) {
         actionBtn.title = `Quitar bot ${p.name}`;
         actionBtn.setAttribute('aria-label', `Quitar bot ${p.name}`);
-        actionBtn.innerHTML = '<i class="fa-solid fa-robot" aria-hidden="true"></i>';
+        actionBtn.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
         actionBtn.onclick = () => removeBot(pid);
       } else {
         actionBtn.title = `Expulsar a ${p.name}`;
@@ -4709,7 +4816,8 @@ function renderOtherPlayers() {
       card.appendChild(arrow);
     }
 
-    if (S.isHost && pid !== S.playerId) {
+    // Expulsar está en el menú que se abre al tocar al rival; a la vista solo si se desconectó.
+    if (S.isHost && pid !== S.playerId && !p.connected) {
       const kickBtn = document.createElement('button');
       kickBtn.type = 'button';
       kickBtn.className = 'kick-btn';
@@ -4924,6 +5032,19 @@ function diceValidasParaPaso(dice) {
   return false;
 }
 
+// Una línea que dice de quién es el turno y qué se puede hacer ahora.
+function turnHint({ isMyTurn, canDudo, canCalzo }) {
+  if (isMyTurn) {
+    if (S.activePaso) return 'Tu turno: apuesta o duda el paso';
+    return S.currentBid ? 'Tu turno: sube, duda o calza' : 'Tu turno: abre la ronda';
+  }
+  const name = S.players[S.currentPid]?.name;
+  if (S.phase !== 'playing' || !name) return 'Esperando la próxima jugada…';
+  if (canDudo && canCalzo) return `Juega ${name}. Puedes dudar o calzar`;
+  if (canDudo) return `Juega ${name}. Puedes dudar`;
+  return `Juega ${name}…`;
+}
+
 function updateControls() {
   if (S.isSpectator) {
     hideControls();
@@ -4934,8 +5055,7 @@ function updateControls() {
     if (bidBuilder) bidBuilder.style.display = 'none';
     if (actionBtns) actionBtns.style.display = 'none';
     if (shortcuts)  shortcuts.style.display  = 'none';
-    document.getElementById('bid-panel').style.opacity = '1';
-    document.getElementById('wait-msg').style.display = 'block';
+    document.getElementById('bid-panel').classList.remove('waiting');
     document.getElementById('wait-msg').textContent = 'Modo espectador';
     // Mostrar panel de frases/audios integrado
     const sp = document.getElementById('spectator-phrases');
@@ -5005,14 +5125,14 @@ function updateControls() {
   const canPaso = isMyTurn && !S.hasPassed;
   const pasoValido = canPaso && diceValidasParaPaso(S.myDice);
 
-  document.getElementById('bid-panel').style.opacity  = isMyTurn ? '1' : '0.5';
+  document.getElementById('bid-panel').classList.toggle('waiting', !isMyTurn);
   document.getElementById('btn-bid').disabled          = !isMyTurn;
   document.getElementById('btn-paso').disabled         = !canPaso;
   document.getElementById('btn-paso').classList.toggle('paso-valido', pasoValido);
   document.getElementById('btn-dudo').disabled         = !canDudo  || _challengeOnCooldown();
   document.getElementById('btn-calzo').disabled        = !canCalzo || _challengeOnCooldown();
-  document.getElementById('wait-msg').style.display   = isMyTurn ? 'none' : 'block';
-  document.getElementById('wait-msg').textContent = 'Esperando tu turno…';
+  document.getElementById('wait-msg').textContent = turnHint({ isMyTurn, canDudo, canCalzo });
+  updateBidButton();
 
   // Qty grid y face picker
   document.querySelectorAll('.qty-cell').forEach(b => b.disabled = !isMyTurn);
@@ -5239,20 +5359,23 @@ function refreshBidInputUI() {
   const grid = document.getElementById('qty-grid');
   if (grid) {
     const total = Math.max(S.totalDice || 6, 6);
-    const min   = S.bidFace !== null ? minQtyForFace(S.bidFace) : 1;
+    // Sin pinta elegida, se apagan las cantidades que no sirven con ninguna.
+    const min   = S.bidFace !== null ? minQtyForFace(S.bidFace)
+      : Math.min(...(obligadoFaceLocked() ? [S.currentBid.face] : [1, 2, 3, 4, 5, 6]).map(minQtyForFace));
     grid.innerHTML = '';
     for (let n = 1; n <= total; n++) {
       const cell = document.createElement('button');
       cell.className = 'qty-cell';
       if (n === S.bidQty)  cell.classList.add('selected');
-      if (S.bidFace !== null && n < min) cell.classList.add('qty-invalid');
+      if (n < min) cell.classList.add('qty-invalid');
       cell.textContent = n;
+      cell.disabled = S.currentPid !== S.playerId || S.phase !== 'playing';
       cell.onclick = () => selectQty(n);
       grid.appendChild(cell);
     }
     // Scroll para mostrar la celda seleccionada (diferido para que el layout esté listo)
     requestAnimationFrame(() => {
-      const sel = grid.querySelector('.qty-cell.selected');
+      const sel = grid.querySelector('.qty-cell.selected') || grid.querySelector('.qty-cell:not(.qty-invalid)');
       if (!sel) return;
       const isMobile = window.innerWidth <= 600 || (window.innerWidth <= 900 && window.innerHeight <= 500);
       if (isMobile) {
@@ -5296,15 +5419,42 @@ function refreshBidInputUI() {
     if (obligadoFaceLocked() && f !== S.currentBid.face) btn.disabled = true;
   });
 
-  // Bid button: visual invalid state
-  const btnBid = document.getElementById('btn-bid');
-  if (btnBid) {
-    const incomplete = S.bidFace === null || S.bidQty === null;
-    const min = S.bidFace !== null ? minQtyForFace(S.bidFace) : 1;
-    btnBid.classList.toggle('bid-invalid', incomplete || S.bidQty < min);
-  }
-
+  updateBidButton();
   updateBidProb();
+}
+
+// El botón dice qué se va a apostar o, si no se puede, qué falta.
+function updateBidButton() {
+  const btn = document.getElementById('btn-bid');
+  if (!btn) return;
+  const isMyTurn = S.currentPid === S.playerId && S.phase === 'playing';
+  let text = 'Apostar', verb = false, invalid = false;
+  if (isMyTurn) {
+    if (S.bidFace === null || S.bidQty === null) {
+      text = 'Elige una pinta';
+      invalid = true;
+    } else {
+      const min = minQtyForFace(S.bidFace);
+      invalid = S.bidQty < min;
+      text = invalid
+        ? `Mínimo ${min} ${faceName(S.bidFace, min !== 1)}`
+        : `${S.bidQty} ${faceName(S.bidFace, S.bidQty !== 1)}`;
+      verb = !invalid;
+    }
+  }
+  btn.classList.toggle('bid-invalid', invalid);
+  const label = document.createElement('span');
+  label.textContent = text;
+  if (verb) {
+    const v = document.createElement('span');
+    v.className = 'bid-verb';
+    v.textContent = 'Apostar';
+    btn.replaceChildren(v, label);
+    btn.setAttribute('aria-label', `Apostar ${text}`);
+  } else {
+    btn.replaceChildren(label);
+    btn.removeAttribute('aria-label');
+  }
 }
 
 // ══════════════════════════════════  ACTIONS  ════════════════════════════════
@@ -6121,6 +6271,8 @@ function positionPlayers() {
     } else card._zone = null;
     card.style.left = `${left}px`;
     card.style.top = `${top}px`;
+    // Pegado al borde de arriba, el aviso de su jugada no cabe sobre el nombre.
+    card.classList.toggle('seat-top', !!zone && top - labelH / 2 < 22);
     const ghostBadge = table.querySelector(`[data-ghost-for="${card.dataset.pid}"]`);
     if (ghostBadge) {
       ghostBadge.style.left = `${left}px`;

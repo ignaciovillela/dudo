@@ -134,7 +134,7 @@
         <div class="lp-card-header">
           <h2 class="lp-card-title">Entrar a partida</h2>
           <button class="lp-learn-link" type="button" onclick="openTutorial()" data-tutorial-badge>
-            <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i> ¿Primera vez? Aprende a jugar en 3 minutos
+            <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i> <span>¿Primera vez? Aprende en 3 minutos</span>
           </button>
         </div>
 
@@ -159,6 +159,23 @@
           </button>
           <p class="lp-join-hint">Te damos un código para que invites a tus amigos.</p>
 
+          <div class="lp-solo">
+            <button class="btn btn-solo" type="button" onclick="startSoloGame()">
+              <i class="fa-solid fa-robot" aria-hidden="true"></i>
+              <span>Jugar contra bots</span>
+            </button>
+            <div class="timeout-options lp-solo-levels" role="radiogroup" aria-label="Dificultad de los bots">
+              <input class="timeout-input" type="radio" id="solo-easy" name="solo-level" value="easy" checked />
+              <label class="timeout-opt" for="solo-easy">Fácil</label>
+              <input class="timeout-input" type="radio" id="solo-medium" name="solo-level" value="medium" />
+              <label class="timeout-opt" for="solo-medium">Medio</label>
+              <input class="timeout-input" type="radio" id="solo-hard" name="solo-level" value="hard" />
+              <label class="timeout-opt" for="solo-hard">Difícil</label>
+              <input class="timeout-input" type="radio" id="solo-expert" name="solo-level" value="expert" />
+              <label class="timeout-opt" for="solo-expert">Experto</label>
+            </div>
+          </div>
+
           <div class="lp-divider" role="separator"><span>o únete a una sala</span></div>
 
           <div class="field-group">
@@ -172,11 +189,10 @@
                 <span>Unirse</span>
               </button>
             </div>
-            <p id="inp-room-hint" class="lp-join-hint">Escribe el código que te pasaron. No importan las mayúsculas.</p>
+            <p id="inp-room-hint" class="lp-join-hint">Da lo mismo si usas mayúsculas o minúsculas.</p>
 
           <nav class="lp-seo-links" aria-label="Más información">
             <a href="/como-jugar-dudo">Cómo jugar y reglas</a>
-            <span aria-hidden="true">·</span>
             <a href="/perudo">Perudo, Liar's Dice y otros nombres</a>
           </nav>
           </div>
@@ -330,7 +346,8 @@
           </div>
         </details>
 
-        <!-- Estado de la sala: qué falta para empezar -->
+        <!-- Siempre a la vista: qué falta para empezar y los botones para hacerlo -->
+        <div class="lp-dock">
         <div id="lobby-status" class="lp-status" role="status" aria-live="polite"></div>
 
         <!-- Actions -->
@@ -348,6 +365,7 @@
             <i class="fa-solid fa-user-plus" aria-hidden="true"></i> Unirme
           </button>
         </div>
+        </div><!-- .lp-dock -->
 
         <!-- Footer: level badge + hint -->
         <div class="lp-footer">
@@ -427,6 +445,8 @@
 
       <!-- Bid panel -->
       <div class="panel" id="bid-panel">
+        <!-- Siempre ocupa el mismo alto: así los botones no se mueven al llegar el turno -->
+        <p id="wait-msg" class="wait-msg" role="status" aria-live="polite">Esperando tu turno…</p>
         <div class="bid-builder">
           <label class="bb-label">Pinta</label>
           <div class="face-row">
@@ -439,7 +459,7 @@
         </div>
         <div class="action-btns">
           <div class="action-row1">
-            <button id="btn-bid"   class="btn btn-primary"  onclick="sendBid()"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i>Apostar</button>
+            <button id="btn-bid"   class="btn btn-primary"  onclick="sendBid()">Apostar</button>
             <button id="btn-paso"  class="btn btn-secondary" onclick="sendPaso()"><i class="fa-solid fa-forward" aria-hidden="true"></i>Pasar</button>
             <span id="bid-prob" class="bid-prob" style="display:none"></span>
           </div>
@@ -458,7 +478,6 @@
           <span class="bid-shortcut-item"><kbd>S</kbd> calzo</span>
           <span class="bid-shortcut-item"><kbd>D</kbd> paso</span>
         </div>
-        <p id="wait-msg" class="wait-msg"><i class="fa-regular fa-hourglass-half" aria-hidden="true"></i> Esperando tu turno…</p>
         <div id="spectator-phrases" class="spectator-phrases" style="display:none">
           <p class="spectator-phrases-label"><i class="fa-regular fa-comment" aria-hidden="true"></i> Chat rápido</p>
           <div class="ef-phrases" id="spectator-phrases-grid"></div>
@@ -738,7 +757,7 @@
 <div id="reveal-overlay" class="reveal-overlay" style="display:none">
   <div class="reveal-box">
     <div id="reveal-count" class="reveal-count" style="display:none" aria-live="polite"></div>
-    <div id="reveal-result" class="reveal-result"></div>
+    <div id="reveal-result" class="reveal-result" role="status"></div>
     <div id="reveal-countdown" class="reveal-countdown"></div>
   </div>
 </div>
