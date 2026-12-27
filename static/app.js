@@ -89,6 +89,23 @@ function animateRoll(container) {
   });
 }
 
+// Centro en pantalla de un elemento, o null si no se está mostrando.
+function visibleCenter(el) {
+  const r = el?.getBoundingClientRect();
+  return r && r.width && r.height ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+}
+
+// Dónde están los dados de un jugador. Con la mesa 3D los del DOM existen pero están
+// ocultos y miden 0: usarlos mandaba las animaciones a la esquina de la pantalla.
+function diceScreenPoint(pid, recovered = false) {
+  const isMe = pid === S.playerId;
+  const in3D = window.Table3D?.dicePoint(isMe ? null : pid, recovered);
+  if (in3D) return in3D;
+  const card = isMe ? document.getElementById('self-card')
+    : document.querySelector(`.player-card[data-pid="${pid}"]`);
+  return visibleCenter(card?.querySelector(isMe ? '#my-dice-row' : '.player-card-dice')) || visibleCenter(card);
+}
+
 /**
  * Anima un dado saliendo (exit) o entrando (enter) desde/hacia el punto de los dados del jugador,
  * viajando hacia/desde el centro de la mesa.
@@ -97,25 +114,9 @@ function animateRoll(container) {
  */
 function animateDieCup(pid, type) {
   const isMe = pid === S.playerId;
-  let refEl;
-
-  if (isMe) {
-    // Para mí: usar my-dice-row como referencia (con la mesa 3D la fila 2D está oculta)
-    const row = document.querySelector('#my-dice-row');
-    refEl = row?.offsetParent ? row : document.querySelector('.my-area');
-  } else {
-    // Para otros: usar la zona de dados perdidos si está visible, si no la carta
-    const card = document.querySelector(`.player-card[data-pid="${pid}"]`);
-    const lostEl = document.querySelector(`.player-lost-dice[data-for="${pid}"]`);
-    refEl = (lostEl && lostEl.offsetParent)
-      ? lostEl
-      : card?.querySelector('.player-card-dice') || card;
-  }
-  if (!refEl) return;
-
-  const rect = refEl.getBoundingClientRect();
-  const cx = rect.left + rect.width / 2;
-  const cy = rect.top + rect.height / 2;
+  const origin = diceScreenPoint(pid, type === 'enter');
+  if (!origin) return;
+  const { x: cx, y: cy } = origin;
 
   // Centro de la mesa
   const table = document.querySelector('.game-table');
@@ -152,28 +153,27 @@ function animateDieCup(pid, type) {
   const tx = nx * travel;
   const ty = ny * travel;
 
-  let keyframes, options;
-
-  if (type === 'exit') {
-    die.style.boxShadow = '0 0 14px rgba(192,57,43,0.85), 0 0 28px rgba(192,57,43,0.4)';
-    keyframes = [
-      { transform: 'translate(-50%, -50%) scale(0.55) rotate(0deg)',                                      opacity: 0.5, filter: 'hue-rotate(0deg) saturate(1)', offset: 0    },
-      { transform: `translate(calc(-50% + ${tx*0.18}px), calc(-50% + ${ty*0.18}px)) scale(1.15) rotate(-12deg)`, opacity: 1,   filter: 'hue-rotate(-10deg) saturate(1.2)', offset: 0.18 },
-      { transform: `translate(calc(-50% + ${tx*0.6}px),  calc(-50% + ${ty*0.6}px))  scale(0.7)  rotate(28deg)`,  opacity: 0.7, filter: 'hue-rotate(-35deg) saturate(1.6)', offset: 0.6  },
-      { transform: `translate(calc(-50% + ${tx}px),      calc(-50% + ${ty}px))       scale(0.05) rotate(65deg)`,  opacity: 0,   filter: 'hue-rotate(-55deg) saturate(2)', offset: 1    },
-    ];
-    options = { duration: 1320, easing: 'cubic-bezier(0.4, 0, 0.7, 1)', fill: 'forwards' };
-  } else {
-    die.style.boxShadow = '0 0 16px rgba(46,204,113,0.9), 0 0 32px rgba(46,204,113,0.5)';
-    keyframes = [
-      { transform: `translate(calc(-50% + ${tx}px),       calc(-50% + ${ty}px))       scale(0.08) rotate(-45deg)`, opacity: 0,   offset: 0    },
-      { transform: `translate(calc(-50% + ${tx*0.35}px),  calc(-50% + ${ty*0.35}px))  scale(1.0)  rotate(10deg)`,  opacity: 1,   offset: 0.38 },
-      { transform: `translate(calc(-50% + ${tx*0.05}px),  calc(-50% + ${ty*0.05}px))  scale(1.18) rotate(-5deg)`,  opacity: 1,   offset: 0.58 },
-      { transform: 'translate(-50%, -50%) scale(0.7)  rotate(0deg)',                                       opacity: 0.8, offset: 0.80 },
-      { transform: 'translate(-50%, -50%) scale(0.15) rotate(0deg)',                                       opacity: 0,   offset: 1    },
-    ];
-    options = { duration: 1220, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)', fill: 'forwards' };
-  }
+  // `f`: fracción del recorrido entre los dados del jugador (0) y el centro (1).
+  const at = (f, scale, deg) =>
+    `translate(calc(-50% + ${tx * f}px), calc(-50% + ${ty * f}px)) scale(${scale}) rotate(${deg}deg)`;
+  const lost = type === 'exit';
+  die.style.boxShadow = lost
+    ? '0 0 14px rgba(192,57,43,0.85), 0 0 28px rgba(192,57,43,0.4)'
+    : '0 0 16px rgba(46,204,113,0.9), 0 0 32px rgba(46,204,113,0.5)';
+  // La curva va en cada tramo: sobre el total, una con rebote se pasa del último cuadro.
+  const keyframes = lost ? [
+    { transform: at(0, 0.6, 0),      opacity: 0,   offset: 0,    easing: 'ease-out' },
+    { transform: at(0.12, 1.12, -10), opacity: 1,  offset: 0.22, easing: 'ease-in-out' },
+    { transform: at(0.65, 0.8, 26),  opacity: 0.8, offset: 0.7,  easing: 'ease-in' },
+    { transform: at(1, 0.3, 55),     opacity: 0,   offset: 1 },
+  ] : [
+    { transform: at(1, 0.3, -45),    opacity: 0,   offset: 0,    easing: 'ease-out' },
+    { transform: at(0.45, 0.95, 8),  opacity: 1,   offset: 0.35, easing: 'ease-in-out' },
+    { transform: at(0, 1.12, -4),    opacity: 1,   offset: 0.65, easing: 'ease-in-out' },
+    { transform: at(0, 1, 0),        opacity: 1,   offset: 0.8,  easing: 'ease-in' },
+    { transform: at(0, 0.7, 0),      opacity: 0,   offset: 1 },
+  ];
+  const options = { duration: 1100, fill: 'both' };
 
   const anim = die.animate(keyframes, options);
   anim.onfinish = () => die.remove();
@@ -241,6 +241,7 @@ const S = {
   pendingKickTargetName: '',
   gameOverTimer: null,
   spectatorCount: 0,
+  maxPlayers: 6,                 // lo confirma el servidor al conectar
   challengeGuardMs: 500,         // ms tras apuesta/paso (evita accion accidental)
   challengeConsecutiveMs: 300,   // ms tras dudo/calzo (limita consecutivos)
   _lastChallengeAt: 0,           // timestamp del último bid/paso
@@ -1823,6 +1824,7 @@ function onGhostFailed(msg) {
 function onConnected(msg) {
   S.playerId = msg.player_id;
   S.roomId   = msg.room_id;
+  if (msg.max_players) S.maxPlayers = msg.max_players;
   if (msg.challenge_guard_ms !== undefined) S.challengeGuardMs = msg.challenge_guard_ms;
   if (msg.challenge_consecutive_ms !== undefined) S.challengeConsecutiveMs = msg.challenge_consecutive_ms;
   // Enviar join con posible reconnect_id si la sala coincide
@@ -2185,6 +2187,7 @@ function onPlayerJoined(msg) {
   S.players[msg.player.id] = msg.player;
   S.playerOrder.push(msg.player.id);
   renderLobbyPlayers();
+  updateStartButton();
   log(`${msg.player.name} se unió`, 'system');
 }
 
@@ -2413,6 +2416,14 @@ function showDirectionEffect(dir) {
   const icon = overlay.querySelector('.dir-icon i');
   if (icon) {
     icon.className = dir === 'cw' ? 'fa-solid fa-rotate-right' : 'fa-solid fa-rotate-left';
+  }
+  // Centrada en la mesa, no en la ventana (que incluye el panel lateral).
+  const table = document.querySelector('.game-table')?.getBoundingClientRect();
+  if (table?.width) {
+    Object.assign(overlay.style, {
+      left: `${table.left}px`, top: `${table.top}px`,
+      width: `${table.width}px`, height: `${table.height}px`, right: 'auto', bottom: 'auto',
+    });
   }
   overlay.style.display = '';
   // Reiniciar animación re-clonando
@@ -3364,6 +3375,16 @@ function onQuickChat(msg) {
   }
 }
 
+// Las cartas laterales quedan pegadas al borde: correr el globo para que no se corte.
+function keepBubbleOnScreen(bubble) {
+  bubble.style.marginLeft = '';
+  const half = bubble.offsetWidth / 2; // offsetWidth no depende de la animación de entrada
+  const card = bubble.parentElement.getBoundingClientRect();
+  const x = card.left + card.width / 2;
+  const shift = Math.max(0, 8 - (x - half)) - Math.max(0, x + half - (window.innerWidth - 8));
+  if (shift) bubble.style.marginLeft = `${shift}px`;
+}
+
 function _showQuickChatBubble(fromId, phrase, audioEl = null) {
   const card = fromId === S.playerId
     ? document.getElementById('self-card')
@@ -3375,6 +3396,7 @@ function _showQuickChatBubble(fromId, phrase, audioEl = null) {
   bubble.className = 'qc-bubble';
   bubble.textContent = phrase;
   card.appendChild(bubble);
+  keepBubbleOnScreen(bubble);
   if (audioEl) {
     const startedAt = Date.now();
     const removeBubble = () => { if (bubble.parentNode) bubble.remove(); };
@@ -3730,21 +3752,6 @@ async function uploadAudioSlot(slot, { nameInp, emojiInp, colorInp, fileInp, upl
 
 
 
-function _showQuickChatBubble(fromId, phrase) {
-  // Busca la carta del jugador (propio o oponente) y muestra una burbuja temporal
-  const card = document.querySelector(
-    `#other-players .player-card[data-pid="${fromId}"], #self-card`
-  );
-  if (!card) return;
-  const existing = card.querySelector('.qc-bubble');
-  if (existing) existing.remove();
-  const bubble = document.createElement('div');
-  bubble.className = 'qc-bubble';
-  bubble.textContent = phrase;
-  card.appendChild(bubble);
-  setTimeout(() => bubble.remove(), 3000);
-}
-
 function onEmojiThrown(msg) {
   animateEmojiThrow(msg.from_id, msg.target_id, msg.emoji);
   if (msg.target_id === S.playerId) playSfxFor('emojiHit', msg.from_id);
@@ -4032,26 +4039,18 @@ function resetEmojiPopup() {
  * luego cae al "piso" (bottom del viewport) y da un bote con dirección dinámica.
  */
 function animateEmojiThrow(fromId, targetId, emoji) {
-  function getCardCenter(pid) {
-    if (pid === S.playerId) {
-      const el = document.getElementById('my-area') || document.getElementById('my-dice-row');
-      if (!el) return null;
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    }
-    const card = document.querySelector(`.player-card[data-pid="${pid}"]`);
-    if (!card) return null;
-    const r = card.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  }
+  const getCardCenter = pid => visibleCenter(pid === S.playerId && !S.isSpectator
+    ? document.getElementById('self-card')
+    : document.querySelector(`.player-card[data-pid="${pid}"]`));
 
   const from = getCardCenter(fromId);
   const to   = getCardCenter(targetId);
 
-  const x0 = from ? from.x : 640;
-  const y0 = from ? from.y : 400;
-  const x1 = to   ? to.x   : 640;
-  const y1 = to   ? to.y   : 400;
+  // Los espectadores no tienen carta: sus emojis salen del centro de la mesa.
+  const center = visibleCenter(document.querySelector('.game-table'))
+    || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  const { x: x0, y: y0 } = from || center;
+  const { x: x1, y: y1 } = to || center;
 
   // Punto de control de Bézier cuadrática: arco hacia arriba proporcional a la distancia
   const dist   = Math.hypot(x1 - x0, y1 - y0);
@@ -4122,7 +4121,8 @@ function animateEmojiThrow(fromId, targetId, emoji) {
     el.style.filter = 'none';
 
     const FALL_DIST = 180 + Math.random() * 40;   // ~180-220px, no hasta el fondo
-    const floorY    = iy + FALL_DIST;
+    // Si el piso cae fuera de la pantalla (mi carta está abajo), rebota en el borde.
+    const floorY    = Math.max(iy + 20, Math.min(iy + FALL_DIST, window.innerHeight - 24));
 
     // Lateral aleatorio puro, lado variable
     const side    = Math.random() < 0.5 ? 1 : -1;
@@ -4137,10 +4137,10 @@ function animateEmojiThrow(fromId, targetId, emoji) {
     function fallFrame(ts) {
       if (!fallStart) fallStart = ts;
       const t = Math.min((ts - fallStart) / FALL_MS, 1);
-      const by    = iy + FALL_DIST * t * t;         // gravedad t²
-      const scale = 0.6 - t * 0.13;                // encoge suavemente
+      const by    = iy + (floorY - iy) * t * t;         // gravedad t²
+      const scale = 1 - t * 0.4;                   // parte del tamaño del impacto
       const r     = rot + 25 * t * side;
-      const op    = 0.75 - t * 0.25;                // ya empieza semitransparente
+      const op    = 1 - t * 0.3;
       el.style.transform = `translate(calc(${ix}px - 50%), calc(${by}px - 50%)) scale(${scale}) rotate(${r}deg)`;
       el.style.opacity   = op;
 
@@ -4149,7 +4149,7 @@ function animateEmojiThrow(fromId, targetId, emoji) {
       } else {
         // Squash mínimo al tocar "piso"
         const r2 = rot + 25 * side;
-        el.style.transform = `translate(calc(${ix}px - 50%), calc(${floorY}px - 50%)) scaleX(1.2) scaleY(0.7) rotate(${r2}deg)`;
+        el.style.transform = `translate(calc(${ix}px - 50%), calc(${floorY}px - 50%)) scale(0.72, 0.46) rotate(${r2}deg)`;
         setTimeout(() => bounceUp(el, ix, floorY, r2, lateral, bounceH, BOUNCE_MS), 40);
       }
     }
@@ -4165,9 +4165,9 @@ function animateEmojiThrow(fromId, targetId, emoji) {
       const t  = Math.min((ts - bounceStart) / dur, 1);
       const arcY   = floorY - bounceH * 4 * t * (1 - t);
       const bx     = ix + lateral * t;
-      const scale  = 0.43 + 0.07 * Math.sin(t * Math.PI);
+      const scale  = 0.6 - 0.15 * t;
       const r      = rot + 60 * t * (lateral > 0 ? 1 : -1);
-      const opacity = 0.5 * (1 - t);               // desvanece rápido
+      const opacity = 0.7 * (1 - t);
 
       el.style.transform = `translate(calc(${bx}px - 50%), calc(${arcY}px - 50%)) scale(${scale}) rotate(${r}deg)`;
       el.style.opacity   = opacity;
@@ -4185,7 +4185,7 @@ function animateEmojiThrow(fromId, targetId, emoji) {
   // ── Efecto de impacto en el receptor ─────────────────────────────────────
   function triggerHitEffect(targetId) {
     const hitEl = targetId === S.playerId
-      ? document.getElementById('my-area')
+      ? document.getElementById('self-card')
       : document.querySelector(`.player-card[data-pid="${targetId}"]`);
     if (!hitEl) return;
     hitEl.classList.remove('emoji-hit');
@@ -4446,6 +4446,11 @@ function _lobbyZoneDrop(zoneIdx) {
   send({ type: 'reorder', order: newOrder });
 }
 
+// Quienes jugarían si se empezara ahora: bots y humanos conectados.
+function activePlayerCount() {
+  return Object.values(S.players).filter(p => p.is_bot || p.connected).length;
+}
+
 function renderLobbyPlayers() {
   const list = document.getElementById('lobby-player-list');
   const hostId = S.hostId || S.playerOrder[0];
@@ -4457,7 +4462,7 @@ function renderLobbyPlayers() {
     const humans = ps.filter(p => !p.is_bot && p.connected);
     const ready = humans.filter(p => p.ready).length;
     countEl.textContent = ps.length
-      ? `${ps.length} en mesa · ${ready}/${humans.length} listos`
+      ? `${activePlayerCount()}/${S.maxPlayers} en mesa · ${ready}/${humans.length} listos`
       : '';
   }
 
@@ -4504,7 +4509,8 @@ function renderLobbyPlayers() {
     const p = S.players[pid];
     if (!p) return;
     const row = document.createElement('div');
-    row.className = 'lobby-player-row' + (hostId === pid ? ' is-host' : '') + (p.connected ? '' : ' inactive');
+    row.className = 'lobby-player-row' + (hostId === pid ? ' is-host' : '') + (p.connected ? '' : ' inactive') +
+      (pid in beforeTops ? '' : ' row-enter'); // solo se anima quien recién llega
     row.dataset.pid = pid;
 
     const draggable = canDrag && (S.isHost || pid === S.playerId);
@@ -4608,6 +4614,9 @@ function renderLobbyPlayers() {
 
 function renderOtherPlayers() {
   const container = document.getElementById('other-players');
+  // Las cartas se rehacen en cada turno: conservar los globos de chat que siguen vigentes.
+  const bubbles = new Map([...container.querySelectorAll('.qc-bubble')]
+    .map(b => [b.closest('.player-card')?.dataset.pid, b]));
   container.innerHTML = '';
 
   // Orden visual fijo (horario): siempre desde el siguiente en S.playerOrder, sin aplicar direction
@@ -4724,6 +4733,11 @@ function renderOtherPlayers() {
     }
     if (actionBadge) card.appendChild(actionBadge);
     card.appendChild(emojiBar);
+    const bubble = bubbles.get(pid);
+    if (bubble) {
+      bubble.style.animation = 'none'; // ya entró; no repetir la aparición
+      card.appendChild(bubble);
+    }
     container.appendChild(card);
     attachEmojiHoverToCard(card);
 
@@ -5182,6 +5196,7 @@ function updateCurrentBidProb() {
   if (!el) return;
   if (!S.currentBid || !S.myDice || !S.myDice.length || !S.totalDice) {
     el.textContent = '';
+    el.className = 'current-bid-prob';
     return;
   }
   const { quantity: qty, face } = S.currentBid;
@@ -5626,7 +5641,10 @@ function updateStartButton() {
   const bots = Object.values(S.players).filter(p => p.is_bot);
   const active = connectedHumans.length + bots.length;
   const waiting = connectedHumans.filter(p => !p.ready);
-  const allReady = active >= 2 && waiting.length === 0;
+  const excess = active - S.maxPlayers;
+  const allReady = active >= 2 && excess <= 0 && waiting.length === 0;
+  const full = active >= S.maxPlayers;
+  document.querySelectorAll('#host-bot-controls .btn-bot').forEach(b => { b.disabled = full; });
   btn.disabled = !allReady;
 
   // Explicar qué falta para empezar
@@ -5637,6 +5655,9 @@ function updateStartButton() {
     html = S.isHost
       ? '<i class="fa-solid fa-user-plus" aria-hidden="true"></i> Necesitas al menos 2 jugadores: comparte el enlace o agrega un bot.'
       : '<i class="fa-solid fa-user-plus" aria-hidden="true"></i> Necesitan al menos 2 jugadores: comparte el enlace con tus amigos.';
+  } else if (excess > 0) {
+    html = `<i class="fa-solid fa-users" aria-hidden="true"></i> Son ${active} y el máximo es ${S.maxPlayers}: `
+      + (excess === 1 ? 'alguien debe pasar a espectador.' : `${excess} deben pasar a espectadores.`);
   } else if (waiting.length > 0) {
     const meWaiting = !S.isSpectator && waiting.some(p => p === S.players[S.playerId]);
     const others = waiting.filter(p => p !== S.players[S.playerId]);
@@ -6175,7 +6196,15 @@ function syncTable3D(opts) {
   const myRevealed = S.phase === 'reveal' ? S.revealDice[S.playerId] : null;
   const myDice = S.isSpectator ? []
     : myRevealed || (S.myDiceHidden ? Array(myDiceCount()).fill(0) : S.myDice);
+  // Zona del cuadro central (apuesta y resumen del reveal), siempre del mismo tamaño.
+  const W = table.clientWidth, H = table.clientHeight;
+  const [boxW, boxH, boxY] = window.innerHeight <= 500 ? [200, 90, 0.41]
+    : W < 700 ? [150, 100, 0.5] : [320, 210, 0.51];
+  const center = {
+    x0: (W - boxW) / 2, x1: (W + boxW) / 2, y0: H * boxY - boxH / 2, y1: H * boxY + boxH / 2,
+  };
   window.Table3D.sync({
+    center,
     phase: S.phase,
     isSpectator: S.isSpectator,
     myDice,

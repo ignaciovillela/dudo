@@ -250,6 +250,39 @@ def test_chat_does_not_swallow_the_next_play(manager, monkeypatch):  # noqa: F81
     assert game.current_bid is not None
 
 
+# ── Máximo de jugadores ──────────────────────────────────────────────────────
+
+def lobby_with(manager, humans, gone=0):  # noqa: F811
+    names = [f"p{i}" for i in range(humans + gone)]
+    game, ws = seat(manager, {n: [] for n in names}, current=names[0])
+    game.phase = "lobby"
+    for name in names[humans:]:
+        game.players[name].connected = False
+    return game, ws["p0"]
+
+
+def test_cannot_start_above_the_maximum(manager):  # noqa: F811
+    game, host = lobby_with(manager, manager_module.MAX_PLAYERS + 1)
+    run(manager.handle_message("test", "p0", {"type": "start"}))
+    assert game.phase == "lobby"
+    assert "Demasiados" in host.of_type("error")[-1]["message"]
+
+
+def test_a_full_table_starts_without_those_who_left(manager):  # noqa: F811
+    game, host = lobby_with(manager, manager_module.MAX_PLAYERS, gone=2)
+    run(manager.handle_message("test", "p0", {"type": "start"}))
+    assert host.of_type("game_started")
+    assert len(game.players) == len(game.player_order) == manager_module.MAX_PLAYERS
+
+
+def test_those_who_left_do_not_take_a_bot_slot(manager):  # noqa: F811
+    game, host = lobby_with(manager, manager_module.MAX_PLAYERS - 1, gone=2)
+    run(manager.handle_message("test", "p0", {"type": "add_bot"}))
+    assert host.of_type("player_joined")
+    run(manager.handle_message("test", "p0", {"type": "add_bot"}))
+    assert "llena" in host.of_type("error")[-1]["message"]
+
+
 # ── Dados iniciales ──────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("asked,expected", [(3, 3), (6, 6), ("4", 4), (99, 5), (None, 5), ("x", 5)])
