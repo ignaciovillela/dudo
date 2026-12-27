@@ -16,6 +16,15 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.5.4] - 2026-12-27
+
+### Changed
+- **Servidor aún más liviano**: Starlette en vez de FastAPI (que se apoya en él) baja la memoria de 61 a 42 MB. Se compararon 50 peticiones contra la versión anterior, con respuestas equivalentes.
+- **Imagen Docker** de 106 a 84 MB de contenido (27 MB de descarga): sin pip ni las partes de Python que un servidor no usa, y con el código ya compilado para arrancar más rápido.
+
+### Fixed
+- La memoria de los bots Muy difícil y Experto crecía con cada partida y no se liberaba hasta reiniciar. Ahora se libera al terminar, al quitar un bot y al cerrar la sala.
+- En una revancha, lo observado de cada jugador en la partida anterior se volvía a sumar en la base de datos.
 ## [0.5.3] - 2026-12-26
 
 ### Changed
