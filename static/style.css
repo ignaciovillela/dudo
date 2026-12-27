@@ -1615,17 +1615,47 @@ input.input-error {
 }
 @keyframes table3d-in { from { opacity: 0; } to { opacity: 1; } }
 .game-table.table-3d::after { display: none; }
+/* En 3D los dados, en juego y perdidos, están sobre la mesa: la carta es solo el nombre. */
 .game-table.table-3d #my-dice-container,
-.game-table.table-3d .player-card-dice,
-.game-table.table-3d .player-lost-dice,
-.game-table.table-3d .my-lost-dice { display: none !important; }
+.game-table.table-3d .my-lost-dice,
+.game-table.table-3d .player-card-dice { display: none !important; }
 .game-table.table-3d .my-area { padding: 8px 22px 10px; gap: 4px; }
 /* Cartas rivales más livianas sobre la mesa 3D: dejan ver el paño y los cachos. */
 .game-table.table-3d .player-card {
   padding: 6px 10px 7px;
   gap: 3px;
-  min-width: 84px;
+  min-width: 0;
   background: linear-gradient(160deg, rgba(8,22,12,0.62) 0%, rgba(4,12,7,0.55) 100%);
+}
+/* En celulares el botón de expulsar va en la esquina de la carta: dentro no deja ver el nombre. */
+@media (max-width: 768px), (max-height: 500px) {
+  .player-card .kick-btn {
+    position: absolute;
+    top: -12px;
+    right: -5px;
+    width: 24px;
+    height: 24px;
+    font-size: 0.6rem;
+    border-radius: 50%;
+    background: #3a1712;
+    z-index: 4;
+  }
+}
+@media (max-width: 768px), (max-height: 500px) {
+  .game-table.table-3d .player-card { padding: 1px 7px; border-radius: 999px; background: rgba(4,12,7,0.72); }
+  .game-table.table-3d .player-card .kick-btn { position: static; width: 20px; height: 20px; font-size: 0.52rem; order: 9; }
+  .game-table.table-3d .player-card-header { height: 22px; gap: 4px; }
+  .game-table.table-3d .player-card-name { max-width: 12.5vw; }
+  /* Mismo ancho con y sin apuesta, para no pisar los cachos de los lados. */
+  .game-table .no-bid-msg { max-width: 98px; font-size: 0.72rem; line-height: 1.3; text-align: center; }
+  .game-table.table-3d .player-card .player-action-badge { top: -21px; }
+  .game-table.table-3d .active-turn-arrow { display: none; } /* el nombre ya se ilumina */
+}
+@media (min-width: 350px) and (max-width: 768px) { .game-table.table-3d .player-card-name { max-width: 15.5vw; } }
+@media (max-width: 345px) {
+  .game-table .bid-area { min-width: 0; padding: 6px 9px; }
+  .game-table .bid-visual { gap: 8px; }
+  .game-table.table-3d .bid-area .no-bid-msg { max-width: 76px; }
 }
 /* Cambio rápido 3D/2D en la esquina de la mesa */
 .table-view-toggle {
@@ -1649,11 +1679,15 @@ input.input-error {
 /* Reveal en escritorio con mesa 3D: recuadro compacto al centro que no tapa
    los cachos levantados ni los dados destapados. */
 @media (min-width: 769px) and (min-height: 501px) {
+  /* Centrados un poco arriba: al 50% la apuesta y el resumen pisaban mis dados. */
+  .game-table .table-center { top: 44%; gap: 12px; }
+  body .reveal-overlay { padding-bottom: 9vh; }
+  .game-table.table-3d .player-card { padding: 4px 12px; border-radius: 999px; }
   body.table-3d-on .reveal-overlay { pointer-events: none; }
-  body.table-3d-on .reveal-box { padding: 10px 18px; max-width: 320px; background: rgba(7,18,10,0.82); }
-  body.table-3d-on .reveal-count { margin-bottom: 6px; }
-  body.table-3d-on .rc-num { font-size: 1.8rem; }
-  body.table-3d-on .reveal-result { font-size: 0.9rem; padding: 6px 10px; margin-bottom: 6px; }
+  body .reveal-box { padding: 10px 18px; max-width: min(320px, 25vw); background: rgba(7,18,10,0.82); }
+  body .reveal-count { margin-bottom: 6px; }
+  body .rc-num { font-size: 1.8rem; }
+  body .reveal-result { font-size: 0.9rem; padding: 6px 10px; margin-bottom: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .table3d-canvas { animation: none; }
@@ -2094,7 +2128,8 @@ input.input-error {
   animation: sqc-in 0.15s ease forwards;
 }
 
-/* La carta propia está pegada al borde inferior: ahí el cartel salía cortado. */
+/* Sobre el borde superior: abajo tapaba los dados de la carta y en la propia salía cortado. */
+.player-card .player-action-badge { bottom: auto; top: -17px; }
 .my-area .player-action-badge { bottom: auto; top: -14px; }
 
 /* ── Emoji projectile (flying animation) ── */
@@ -2123,7 +2158,37 @@ input.input-error {
   outline: 2px solid transparent;
 }
 
-.player-card-dice { /* wrapper añadido por JS al dice-rows */ }
+.player-card-dice {
+  --die: 30px;
+  display: grid;
+  grid-template-columns: repeat(3, var(--die));
+  justify-content: center;
+  gap: 4px;
+}
+.player-card .die.die-sm,
+.my-lost-dice .die.die-sm {
+  width: var(--die);
+  height: var(--die);
+  padding: calc(var(--die) * 0.13);
+  gap: 1px;
+  border-radius: calc(var(--die) * 0.2);
+}
+/* Dado perdido: hueco con una cruz, distinto a simple vista de uno en juego. */
+.die.die-lost-slot {
+  display: grid;
+  place-items: center;
+  background: rgba(0,0,0,0.28);
+  border: 1.5px dashed rgba(255,255,255,0.3);
+  box-shadow: none;
+}
+.die-lost-slot::after {
+  content: '✕';
+  grid-area: 1 / 1 / -1 / -1;
+  font-size: calc(var(--die) * 0.46);
+  line-height: 1;
+  color: rgba(255,120,105,0.85);
+}
+.my-lost-dice { --die: 20px; display: inline-flex; gap: 3px; }
 
 /* ── Action badge (DUDO / CALZO) ── */
 .player-action-badge {
@@ -2863,14 +2928,6 @@ input.input-error {
 }
 
 /* Dados perdidos propios: entre my-area y el centro */
-.my-lost-dice {
-  position: absolute !important;
-  bottom: 220px;
-  left: 50%;
-  transform: translateX(-50%) !important;
-  pointer-events: none;
-  z-index: 4;
-}
 
 /* ══════════════════════════════  DICE  ══════════════════════════════════ */
 .die {
@@ -2960,19 +3017,6 @@ input.input-error {
 }
 
 /* Dado perdido (rival o propio) — mismo base pero más apagado */
-.player-lost-dice .die-down,
-.my-lost-dice .die-down {
-  background: linear-gradient(145deg, #141e28 0%, #0a1018 100%);
-  border-color: rgba(255,255,255,0.1);
-  box-shadow:
-    inset 0 1px 0 rgba(255,255,255,0.04),
-    inset 0 -1px 0 rgba(0,0,0,0.4),
-    0 2px 6px rgba(0,0,0,0.4);
-}
-.player-lost-dice .die-down::after,
-.my-lost-dice .die-down::after {
-  color: rgba(255,255,255,0.13);
-}
 
 /* die gained animation */
 @keyframes die-fly-in {
@@ -3005,23 +3049,7 @@ input.input-error {
 }
 
 /* Dados perdidos de oponentes: entre la carta y el centro de la mesa */
-.player-lost-dice {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  display: flex;
-  gap: 3px;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  min-height: 18px;
-  pointer-events: none;
-  z-index: 4;
-}
 
-.player-lost-dice .die {
-  opacity: 0.52;
-  filter: saturate(0.8);
-}
 
 /* reveal flip animation (dado ? → valor real) */
 @keyframes flip-in {
@@ -3239,8 +3267,8 @@ input.input-error {
 .bid-prob-mid  { background: rgba(220,180,40,0.15); color: #d4b84a; border: 1px solid rgba(220,180,40,0.3); }
 .bid-prob-low  { background: rgba(210,60,60,0.15);  color: #e07070; border: 1px solid rgba(210,60,60,0.3); }
 
-.bid-prob,
 .current-bid-prob:empty { display: none !important; }
+.bid-prob,
 .current-bid-prob {
   position: relative;
   cursor: help;
@@ -4136,22 +4164,23 @@ input.input-error {
     gap: 3px;
     border-radius: 12px;
   }
-  .my-lost-dice       { display: none; }
-  .player-lost-dice   { display: none; }
 
   /* ── Cartas de jugadores: compactas ── */
   .player-card {
-    min-width: 52px;
-    padding: 3px 5px 4px;
-    gap: 2px;
-    border-radius: 8px;
+    min-width: 0;
+    padding: 5px 7px 7px;
+    gap: 4px;
+    border-radius: 10px;
   }
-  .player-card-name   { font-size: 0.6rem; }
-  .player-card-avatar { font-size: 0.9rem; }
+  .player-card-header { gap: 3px; }
+  .player-card-name   { font-size: 0.68rem; max-width: calc(min(6.8vw, 3.7dvh, 32px) * 2.5); }
+  .player-card-avatar { font-size: 0.85rem; }
 
   /* ── Dados de jugadores: más pequeños ── */
   .die        { width: 32px; height: 32px; }
   .die.die-sm { width: 20px; height: 20px; border-radius: 4px; }
+  /* Lo más grande que cabe con seis jugadores: tres cartas por fila y dos filas. */
+  .player-card-dice { --die: min(6.8vw, 3.7dvh, 32px); gap: 3px; }
 
   /* ── Turn banner y sentido: ocultos en móvil ── */
   .turn-banner-row    { display: none; }
@@ -4202,7 +4231,7 @@ input.input-error {
   .sound-control:focus-within .volume-slider { width: 60px; max-width: 60px; }
   .notif-toggle { bottom: auto; top: 12px; left: 48px; }
   .audio-manager-toggle { bottom: auto; top: 12px; left: 86px; }
-  .voice-toggle { bottom: auto; top: 12px; left: 124px; }
+  .voice-toggle { bottom: auto; top: 12px; left: 86px; }
   /* El lobby empieza (y se desplaza) por debajo de esos botones, para que no lo tapen. */
   #lobby-screen { border-top: 48px solid transparent; }
 
@@ -4284,7 +4313,7 @@ input.input-error {
   /* Pasar */
   #btn-paso { flex: 1 1 0; min-width: 0; padding: 11px 4px; font-size: 0.78rem; border-radius: 7px; }
   /* Probabilidad: badge pequeño alineado al centro */
-  #bid-prob { flex: 0 0 auto; align-self: center; font-size: 0.65rem; padding: 3px 6px; margin: 0; }
+  #bid-prob { flex: 0 0 auto; align-self: center; font-size: 0.8rem; padding: 4px 8px; margin: 0; }
 
   /* Dudo / Calzo */
   .action-btns .btn-danger,
@@ -4397,13 +4426,16 @@ input.input-error {
   .bv-qty   { font-size: 1.6rem; }
   .bid-area .die.die-lg { width: 38px; height: 38px; }
   .bid-area .current-bid-prob { margin-top: 0; }
+  .player-card-dice { --die: min(6vh, 26px); gap: 3px; }
+  .player-card { min-width: 0; padding: 5px 8px 7px; gap: 4px; border-radius: 10px; }
+  .player-card-name   { font-size: 0.68rem; max-width: 62px; }
+  .player-card-avatar { font-size: 0.9rem; }
   /* Más arriba y junto: en esta altura la apuesta quedaba encima de tus dados. */
-  .table-center { top: 41%; gap: 8px; }
+  .table-center { top: 47%; gap: 6px; }
+  .voice-toggle { left: 96px; }
 
   /* Mi área más compacta */
   .my-area      { bottom: 5px; padding: 5px 10px 7px; gap: 4px; }
-  .my-lost-dice       { display: none; }
-  .player-lost-dice   { display: none; }
 
   /* Turn banner compacto */
   .turn-banner         { font-size: 0.72rem; padding: 4px 12px; }

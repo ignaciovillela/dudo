@@ -20,7 +20,13 @@
   const THREE_URL = '/static/vendor/three-dudo.min.js' + (ASSET_VERSION ? `?v=${ASSET_VERSION}` : '');
 
   // Óvalo de la mesa en pantalla: el mismo que dibuja .game-table::after en style.css.
-  const OVAL = { cx: 0.50, cy: 0.47, rx: 0.41, ry: 0.31 };
+  // `myY`: altura de la fila de mis dados. La mesa es más ancha que la pantalla,
+  // como sentado frente a ella: así todos los cachos y dados quedan sobre el paño.
+  const OVALS = {
+    wide:     { cx: 0.50, cy: 0.49, rx: 0.60, ry: 0.46, myY: 0.745 },
+    portrait: { cx: 0.50, cy: 0.50, rx: 0.62, ry: 0.47, myY: 0.745 },
+    short:    { cx: 0.50, cy: 0.50, rx: 0.56, ry: 0.47, myY: 0.735 },
+  };
 
   // Caras del BoxGeometry en orden [+x, -x, +y, -y, +z, -z]; las opuestas suman 7.
   const FACE_VALUES = [3, 4, 1, 6, 2, 5];
@@ -199,6 +205,9 @@
   // ── Escena ───────────────────────────────────────────────────────────────
   const CUP_DOWN_MS = 380;
 
+  // Pantallas donde no hay espacio para cartas y cachos alrededor de un óvalo.
+  const isCompact = () => window.innerWidth < 769 || window.innerHeight <= 500;
+
   class Table3DScene {
     constructor(THREE, host) {
       this.T = THREE;
@@ -275,7 +284,7 @@
             shininess: 40,
             specular: 0x333333,
             emissive: match ? 0x2a1c00 : 0x000000,
-            color: lost ? 0x8a8478 : 0xffffff,
+            color: lost ? 0xc0685c : 0xffffff, // perdidos: rojizos, se distinguen de los en juego
           });
         }
         return FACE_VALUES.map((v) => byValue[v]);
@@ -294,7 +303,7 @@
       this.geo = {
         die: new T.BoxGeometry(1, 1, 1),
         blob: new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-        // Cacho boca abajo: radio 1 en la boca, alto ~1.45. Se escala a 1.6 dados de rival.
+        // Cacho boca abajo: radio 1 en la boca, alto ~1.45. Se escala según el dado del rival.
         cup: new T.LatheGeometry([
           new T.Vector2(1.0, 0.0),
           new T.Vector2(1.03, 0.06),
@@ -331,8 +340,11 @@
       this.renderer.setSize(W, H, false);
       this.camera.aspect = W / H;
       // En pantallas angostas la cámara mira más desde arriba para que la mesa no se aplaste.
+      // En celulares, casi desde arriba: lo que importa es leer la cara superior de cada dado.
+      const compact = isCompact();
       const portrait = W < H;
-      this.camera.position.set(0, portrait ? 15 : 13, portrait ? 8 : 11);
+      this.oval = !compact ? OVALS.wide : portrait ? OVALS.portrait : OVALS.short;
+      this.camera.position.set(0, compact ? 16 : 15, compact ? 6 : 9);
       this.camera.lookAt(0, 0, 0);
       this.camera.updateProjectionMatrix();
       // screenToGround usa matrixWorld, que si no recién se actualiza al dibujar:
@@ -348,7 +360,7 @@
     // jugadores, la apuesta y el área propia (DOM) siguen calzando encima.
     _fitTable() {
       const T = this.T;
-      const { W, H } = this;
+      const { W, H, oval: OVAL } = this;
       const far = this.screenToGround(W * OVAL.cx, H * (OVAL.cy - OVAL.ry));
       const near = this.screenToGround(W * OVAL.cx, H * (OVAL.cy + OVAL.ry));
       const left = this.screenToGround(W * (OVAL.cx - OVAL.rx), H * OVAL.cy);
@@ -359,13 +371,18 @@
       const rx = (right.x - left.x) / 2;
 
       // Tamaño de dado propio: 7,5% del lado corto de la pantalla, entre 30 y 58 px.
-      const targetPx = Math.max(30, Math.min(58, Math.min(W, H) * 0.075));
-      const myRowY = H * (OVAL.cy + OVAL.ry * 0.74);
+      const compact = isCompact();
+      const targetPx = compact ? Math.min(W * 0.092, H * 0.085, 46)
+        : Math.max(30, Math.min(58, Math.min(W, H) * 0.075));
+      const myRowY = H * OVAL.myY;
       const a = this.screenToGround(W / 2, myRowY);
       const b = this.screenToGround(W / 2 + targetPx, myRowY);
       const die = a && b ? a.distanceTo(b) : rx * 0.08;
+      // Separación entre mis dos filas para que la cara de un dado no tape la del otro.
+      const below = this.screenToGround(W / 2, myRowY + targetPx);
+      const myPitchZ = a && below ? 1.38 * a.distanceTo(below) / die : 1.5;
 
-      this.layout = { cz, rx, rz, die, oppDie: die * 0.45, myZ: a ? a.z : cz + rz * 0.74 };
+      this.layout = { cz, rx, rz, die, myPitchZ, oppDie: die * (compact ? 0.6 : 0.62), myZ: a ? a.z : cz + rz * 0.74 };
 
       // Reconstruir la mesa (solo pasa al cambiar el tamaño de la ventana).
       const g = this.tableGroup;
@@ -398,7 +415,7 @@
     }
 
     // ── Objetos ──
-    _makeDie(value, size) {
+    _makeDie(value, size, yaw = (Math.random() - 0.5) * 0.3) {
       const T = this.T;
       const group = new T.Group();
       const mesh = new T.Mesh(this.geo.die, this.mats.die);
@@ -409,7 +426,7 @@
       group.add(shadow, mesh);
       group.userData = { value, size, mesh, shadow };
       mesh.position.y = size / 2;
-      mesh.quaternion.copy(this._faceUpQuat(value, Math.random() * Math.PI * 2));
+      mesh.quaternion.copy(this._faceUpQuat(value, yaw));
       return group;
     }
 
@@ -450,37 +467,38 @@
     }
 
     // Dados perdidos: apagados, sueltos sobre el paño fuera del cacho.
-    _setLostDice(holder, count, size) {
+    // `pitch`: distancia entre dados, en dados. Los perdidos van en columna.
+    _setLostDice(holder, count, size, pitch = { x: 1.2, z: 1.35 }) {
       if (holder.lost.length !== count) {
         for (const d of holder.lost) holder.lostGroup.remove(d);
         holder.lost = Array.from({ length: count }, (_, i) => {
-          const d = this._makeDie(1 + ((i * 3 + 2) % 6), size);
+          const d = this._makeDie(1 + ((i * 3 + 2) % 6), size, (i % 2 ? -1 : 1) * 0.12);
           d.userData.mesh.material = this.mats.dieLost;
           holder.lostGroup.add(d);
           return d;
         });
       }
-      const offs = this._clusterOffsets(count);
+      // Hasta tres, en una columna; con más, en dos (ahí ya quedan pocos en juego).
+      const offs = this._gridOffsets(count, count <= 3 ? 1 : 2);
       holder.lost.forEach((d, i) => {
         d.userData.mesh.scale.setScalar(size);
         d.userData.mesh.position.y = size / 2;
         d.userData.shadow.scale.setScalar(size * 1.7);
-        d.position.set(offs[i][0] * size, 0, offs[i][1] * size);
+        d.position.set(offs[i][0] * size * pitch.x, 0, offs[i][1] * size * pitch.z);
       });
     }
 
-    // Posiciones de n dados bajo un cacho, en unidades de "dado".
-    _clusterOffsets(n) {
-      const s = 1.18;
-      const layouts = {
-        1: [[0, 0]],
-        2: [[-0.55, 0], [0.55, 0]],
-        3: [[-0.55, 0.45], [0.55, 0.45], [0, -0.5]],
-        4: [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]],
-        5: [[-0.62, -0.62], [0.62, -0.62], [-0.62, 0.62], [0.62, 0.62], [0, 0]],
-        6: [[-1.1, -0.55], [0, -0.55], [1.1, -0.55], [-1.1, 0.55], [0, 0.55], [1.1, 0.55]],
-      };
-      return (layouts[Math.min(6, Math.max(1, n))] || []).map(([x, z]) => [x * s, z * s]);
+    // Dados en filas ordenadas (columna, fila), centradas en el origen: se leen y se cuentan
+    // de un vistazo, sin que uno tape a otro.
+    _gridOffsets(n, maxCols = 3) {
+      // Con 3 o 4 van de a dos por fila: así dejan espacio a los perdidos, que ya son varios.
+      const cols = n === 3 || n === 4 ? Math.min(2, maxCols) : Math.min(maxCols, n);
+      const rows = Math.ceil(n / Math.max(1, cols));
+      return Array.from({ length: n }, (_, i) => {
+        const row = Math.floor(i / cols);
+        const inRow = Math.min(cols, n - row * cols);
+        return [i % cols - (inRow - 1) / 2, row - (rows - 1) / 2];
+      });
     }
 
     // ── Sincronización con el estado del juego ──
@@ -499,31 +517,7 @@
       this.matchFace = face;
       this.acesWild = snap.acesWild !== false;
 
-      // Rivales: cacho en el ángulo de su carta, a ~60% del radio de la mesa,
-      // o más adentro si alguna carta (DOM) taparía el cacho o los perdidos.
       const alive = new Set();
-      const rects = snap.seats.filter((x) => x.w && x.h).map((x) => ({
-        x0: x.x - x.w / 2 - 6, x1: x.x + x.w / 2 + 6, y0: x.y - x.h / 2 - 6, y1: x.y + x.h / 2 + 6,
-      }));
-      // Zonas fijas (no dependen de la ronda) para que los cachos no salten de lugar:
-      // el cuadro central de apuesta y reveal, y la fila de mis dados.
-      if (snap.center) rects.push(snap.center);
-      const mineMax = (snap.myDice || []).length + (snap.myLost || 0);
-      if (mineMax) {
-        const cols = mineMax > 5 && this.W < this.H ? Math.ceil(mineMax / 2) : mineMax;
-        const rows = Math.ceil(mineMax / cols);
-        const half = (cols / 2) * L.die * 1.32;
-        const [x0] = this.groundToScreen(new this.T.Vector3(-half, 0, L.myZ));
-        const [x1, y1] = this.groundToScreen(new this.T.Vector3(half, 0, L.myZ + L.die * 0.6));
-        const [, y0] = this.groundToScreen(new this.T.Vector3(0, L.die, L.myZ - (rows - 0.5) * L.die * 1.32));
-        rects.push({ x0, x1, y0, y1 });
-      }
-      const probe = new this.T.Vector3();
-      const covered = (x, y, z) => {
-        probe.set(x, y, z);
-        const [sx, sy] = this.groundToScreen(probe);
-        return rects.some((c) => sx > c.x0 && sx < c.x1 && sy > c.y0 && sy < c.y1);
-      };
       snap.seats.forEach((seat, idx) => {
         const hasCup = seat.diceCount > 0 || !!seat.revealed?.length;
         const lostCount = Math.max(0, Math.min(6, seat.lost || 0));
@@ -532,50 +526,19 @@
         let s = this.seats.get(seat.pid);
         if (!s) { s = this._makeSeat(); this.seats.set(seat.pid, s); }
 
-        const p = this.screenToGround(seat.x, seat.y);
-        let ux = p ? p.x / L.rx : 0;
-        let uz = p ? (p.z - L.cz) / L.rz : -1;
-        const len = Math.hypot(ux, uz) || 1;
-        ux /= len; uz /= len;
-        const r = L.oppDie * 1.6;
-        let tx = -uz, tz = ux;
-        if (tz < 0 || (tz === 0 && tx < 0)) { tx = -tx; tz = -tz; }
-        const side = r + L.oppDie * 1.9;
-        // Prueba lugares cerca de su carta (más adentro o corridos por el borde) y se queda
-        // con el que menos tapan las cartas, el cuadro central y mis dados.
-        const k0 = snap.isSpectator ? 0.62 : 0.6;
-        const angle = Math.atan2(uz, ux);
-        let k = k0, best = Infinity;
-        for (let tryK = k0 + 0.12; tryK > 0.37; tryK -= 0.04) {
-          for (const turn of [0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36]) {
-            const vx = Math.cos(angle + turn), vz = Math.sin(angle + turn);
-            const gx = vx * L.rx * tryK, gz = L.cz + vz * L.rz * tryK;
-            const pts = [
-              [gx + vx * r * 1.05, 0, gz + vz * r * 1.05],
-              [gx + vx * r * 0.85, r * 1.45, gz + vz * r * 0.85],
-              [gx, r * 1.45, gz], [gx, 0, gz],
-              [gx + r, 0, gz], [gx - r, 0, gz],
-            ];
-            // Siempre se reserva el lugar de los perdidos: si dependiera de cuántos hay,
-            // el cacho saltaría de sitio al perder el primero.
-            const lx = gx + tx * side, lz = gz + tz * side, e = L.oppDie * 1.3;
-            pts.push([lx, 0, lz], [lx + e, 0, lz], [lx - e, 0, lz]);
-            const hidden = pts.filter((q) => covered(q[0], q[1], q[2])).length;
-            const score = hidden * 10 + Math.abs(turn) * 4 + Math.abs(tryK - k0) * 6;
-            if (score < best) { best = score; k = tryK; ux = vx; uz = vz; }
-          }
-        }
-        s.group.position.set(ux * L.rx * k, 0, L.cz + uz * L.rz * k);
-        s.out = { x: ux, z: uz };
+        const zone = this._zoneOnTable(seat.zone);
+        if (!zone) return;
+        const size = s.dieSize = zone.die;
+        s.pitch = zone.pitch;
+        s.group.position.set(zone.x, 0, zone.z);
 
-        s.cupPivot.scale.setScalar(r);
-        s.shadow.scale.setScalar(r * 2.6);
+        s.hasCup = hasCup;
         s.cupPivot.visible = s.shadow.visible = hasCup;
+        this._applyCup(s, s.liftT);
 
-        // Los perdidos van al costado del cacho (hacia el frente de la mesa),
-        // porque el cacho se levanta hacia afuera y el centro es de la apuesta.
-        this._setLostDice(s, lostCount, L.oppDie);
-        s.lostGroup.position.set(tx * side, 0, tz * side);
+        // Los perdidos quedan siempre a la vista, al lado del cacho.
+        this._setLostDice(s, lostCount, size * 0.62, s.pitch);
+        s.lostGroup.position.set(zone.lostX * (lostCount > 3 ? 1.06 : 1), 0, 0);
 
         const values = seat.revealed?.length ? seat.revealed : Array(seat.diceCount).fill(0);
         const key = values.join(',');
@@ -587,10 +550,11 @@
         } else {
           s.nextDice = null;
           for (const d of s.dice) {
-            d.userData.mesh.scale.setScalar(L.oppDie);
-            d.userData.mesh.position.y = L.oppDie / 2;
-            d.userData.shadow.scale.setScalar(L.oppDie * 1.7);
+            d.userData.mesh.scale.setScalar(size);
+            d.userData.mesh.position.y = size / 2;
+            d.userData.shadow.scale.setScalar(size * 1.7);
           }
+          this._arrangeSeatDice(s);
         }
         for (const d of s.dice) this._setDieMatch(d, face);
 
@@ -643,23 +607,44 @@
         this.myGroup.add(this.myLost.lostGroup);
       }
       const myLost = snap.isSpectator ? 0 : Math.max(0, Math.min(6, snap.myLost || 0));
-      this._setLostDice(this.myLost, myLost, L.oppDie);
-      const rowHalf = mine.length ? ((mine.length - 1) / 2) * L.die * 1.32 + L.die / 2 : 0;
-      this.myLost.lostGroup.position.set(mine.length ? rowHalf + L.oppDie * 2.4 : 0, 0, L.myZ);
+      this._setLostDice(this.myLost, myLost, L.oppDie * 0.8);
+      // Lugar fijo: el ancho de tres dados, para que no se mueva al ir perdiendo.
+      this.myLost.lostGroup.position.set(L.die * 1.7 + L.oppDie * 1.7, 0, L.myZ);
     }
 
     _setSeatDice(s, values) {
-      const size = this.layout.oppDie;
       s.diceKey = values.join(',');
       s.nextDice = null;
       for (const d of s.dice) s.diceGroup.remove(d);
-      const offs = this._clusterOffsets(values.length);
       s.dice = values.map((v, i) => {
-        const d = this._makeDie(v || 1 + ((i * 2) % 6), size);
-        d.position.set(offs[i][0] * size, 0, offs[i][1] * size);
+        const d = this._makeDie(v || 1 + ((i * 2) % 6), s.dieSize, ((i * 7) % 5 - 2) * 0.05);
         s.diceGroup.add(d);
         return d;
       });
+      this._arrangeSeatDice(s);
+    }
+
+    _arrangeSeatDice(s) {
+      const offs = this._gridOffsets(s.dice.length);
+      s.dice.forEach((d, i) => {
+        d.position.set(offs[i][0] * s.dieSize * s.pitch.x, 0, offs[i][1] * s.dieSize * s.pitch.z);
+      });
+    }
+
+    // Lleva una zona en píxeles (centro, tamaño de dado y lugar de los perdidos) al paño.
+    _zoneOnTable(zone) {
+      if (!zone) return null;
+      const { x, y, die, lostDx } = zone;
+      const at = this.screenToGround(x, y);
+      const right = this.screenToGround(x + 10, y);
+      const below = this.screenToGround(x, y + 10);
+      if (!at || !right || !below) return null;
+      const perPxX = at.distanceTo(right) / 10, perPxZ = at.distanceTo(below) / 10;
+      const size = die * perPxX;
+      return {
+        x: at.x, z: at.z, die: size, lostX: lostDx * perPxX,
+        pitch: { x: 1.13, z: (isCompact() ? 1.34 : 1.42) * die * perPxZ / size },
+      };
     }
 
     // Dónde se ven en pantalla los dados de un jugador (null: los propios).
@@ -679,13 +664,10 @@
 
     _placeMyDice() {
       const L = this.layout;
-      const n = this.myDice.length;
-      const gap = L.die * 1.32;
-      // En vertical, 6 dados en una fila quedarían bajo las cartas vecinas: van en dos.
-      const cols = n > 5 && this.W < this.H ? Math.ceil(n / 2) : n;
+      // En filas de a tres, igual que los dados de los demás.
+      const offs = this._gridOffsets(this.myDice.length);
       this.myDice.forEach((d, i) => {
-        const row = Math.floor(i / cols);
-        d.position.set((i % cols - (cols - 1) / 2) * gap, 0, L.myZ - row * gap);
+        d.position.set(offs[i][0] * L.die * 1.2, 0, L.myZ + offs[i][1] * L.die * L.myPitchZ);
       });
     }
 
@@ -703,7 +685,7 @@
       this.myDice.forEach((d, i) => {
         const { mesh, shadow, size, value } = d.userData;
         const rollId = d.userData.rollId = (d.userData.rollId || 0) + 1;
-        const endQ = this._faceUpQuat(value, (Math.random() - 0.5) * 0.6);
+        const endQ = this._faceUpQuat(value, (Math.random() - 0.5) * 0.3);
         const startQ = new T.Quaternion().setFromEuler(new T.Euler(
           Math.random() * Math.PI * 2, Math.random() * Math.PI * 2, Math.random() * Math.PI * 2));
         const spin = new T.Quaternion();
@@ -736,12 +718,14 @@
 
     _applyCup(s, t) {
       s.liftT = t;
-      const out = s.out || { x: 0, z: -1 };
-      const r = s.cupPivot.scale.x;
-      // Se levanta y se inclina hacia afuera de la mesa, dejando ver los dados.
-      s.cupPivot.position.set(out.x * r * 1.3 * t, r * 1.5 * Math.sin(t * Math.PI / 2), out.z * r * 1.3 * t);
-      s.cupPivot.rotation.set(out.z * 0.55 * t, 0, -out.x * 0.55 * t);
-      s.shadow.position.set(out.x * r * 1.3 * t, 0.003, out.z * r * 1.3 * t);
+      // Sube y desaparece: dejarlo en la mesa siempre tapaba los dados de alguien.
+      const size = s.dieSize * 1.15;
+      s.cupPivot.scale.setScalar(size * Math.max(0.001, 1 - t * t));
+      s.cupPivot.position.set(0, size * 2.6 * t, 0);
+      s.cupPivot.rotation.set(-0.5 * t, 0, 0);
+      s.cupPivot.visible = s.shadow.visible = s.hasCup && t < 0.98;
+      s.shadow.position.set(0, 0.003, 0);
+      s.shadow.scale.setScalar(size * 2.6 * Math.max(0.001, 1 - t));
       s.diceGroup.visible = t > 0.01;
     }
 
