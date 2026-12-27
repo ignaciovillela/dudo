@@ -6112,9 +6112,14 @@ function positionPlayers() {
     if (zone) {
       // El nombre arriba y, debajo, el lugar de su cacho y sus dados sobre la mesa.
       top += labelH / 2 - (labelH + zone.h) / 2;
+      // Sus perdidos, hacia el centro de la mesa: a un lado, o debajo si está arriba al medio
+      // (en pantallas bajas ahí no caben, y van al lado).
+      const middle = Math.abs(left - W / 2) < W * 0.1;
+      const lostBelow = middle && top < H / 2 && window.innerHeight >= 660;
+      const side = lostBelow ? 0 : left > W / 2 && !middle ? -1 : 1;
       card._zone = {
-        x: left - zone.die * 0.6, y: top + labelH / 2 + zone.h / 2 + zone.die * 0.24,
-        die: zone.die, lostDx: zone.die * 2.55,
+        x: left - side * zone.die * 0.6, y: top + labelH / 2 + zone.h / 2 + zone.die * 0.24,
+        die: zone.die, lostDx: side * zone.die * 2.55, lostBelow,
       };
     } else card._zone = null;
     card.style.left = `${left}px`;
