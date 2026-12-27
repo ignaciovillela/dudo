@@ -79,6 +79,30 @@ function buildDiceRows(diceOrCount, { size = 'sm', matchFace = null, revealed = 
   return wrap;
 }
 
+// Lugar de un dado perdido: siempre visible, para saber de un vistazo cuántos le quedan a cada uno.
+function makeLostSlot() {
+  const el = document.createElement('div');
+  el.className = 'die die-sm die-lost-slot';
+  el.setAttribute('aria-hidden', 'true');
+  return el;
+}
+
+// Dados de una carta: los que siguen en juego (tapados, o con su valor en el reveal) y los perdidos.
+function buildCardDice(dice, lostCount, { matchFace = null, revealed = false } = {}) {
+  const wrap = document.createElement('div');
+  wrap.className = 'player-card-dice';
+  const values = Array.isArray(dice) ? dice : Array(Math.max(0, dice)).fill(null);
+  values.forEach((value, i) => {
+    const die = makeDie(value, { size: 'sm', matchFace });
+    if (revealed) { die.classList.add('revealed'); die.style.animationDelay = `${i * 60}ms`; }
+    wrap.appendChild(die);
+  });
+  for (let i = 0; i < lostCount; i++) wrap.appendChild(makeLostSlot());
+  wrap.setAttribute('role', 'img');
+  wrap.setAttribute('aria-label', `${values.length} dados en juego, ${lostCount} perdidos`);
+  return wrap;
+}
+
 function animateRoll(container) {
   const dice = container.querySelectorAll('.die');
   dice.forEach((d, i) => {
@@ -4661,11 +4685,15 @@ function renderOtherPlayers() {
       actionBadge.textContent = actionType === 'dudo' ? '🎲 ¡DUDO!' : '🔒 ¡CALZO!';
     }
 
-    const revealedDice = S.phase === 'reveal' ? S.revealDice[pid] : (S.obligadoDice[pid] || null);
-    const diceRow = revealedDice
-      ? buildDiceRows(revealedDice, { size: 'sm', matchFace: S.revealBidFace, revealed: true })
-      : buildDiceRows(p.dice_count,  { size: 'sm' });
-    diceRow.classList.add('player-card-dice');
+    // En póker indio (obligado) se ven los dados ajenos sin que haya reveal.
+    const shownDice = S.phase === 'reveal' ? S.revealDice[pid] : S.obligadoDice?.[pid];
+    // En el reveal el perdido todavía está sobre la mesa: contarlo a partir de los que se ven.
+    const inPlay = shownDice || Math.max(0, p.dice_count || 0);
+    const lostCount = Math.max(0, initialDice() - (shownDice ? shownDice.length : inPlay));
+    const diceRow = buildCardDice(inPlay, lostCount, {
+      matchFace: S.phase === 'reveal' ? S.revealBidFace : null,
+      revealed: S.phase === 'reveal' && !!shownDice,
+    });
 
     if (pid === S.currentPid && S.phase === 'playing') {
       const arrow = document.createElement('div');
@@ -4710,7 +4738,7 @@ function renderOtherPlayers() {
     // Selector de emoji inline (aparece al hover sobre la card)
     const emojiBar = buildEmojiBar(pid);
 
-    card.appendChild(avatarEl);
+    headerEl.prepend(avatarEl);
     card.appendChild(headerEl);
     if (offlineEl) card.appendChild(offlineEl);
     card.appendChild(diceRow);
@@ -4740,16 +4768,6 @@ function renderOtherPlayers() {
     }
     container.appendChild(card);
     attachEmojiHoverToCard(card);
-
-    // Dados perdidos del oponente, colocados entre su carta y el centro de la mesa
-    const lostWrap = document.createElement('div');
-    lostWrap.className = 'player-lost-dice';
-    lostWrap.dataset.for = pid;
-    const lostCount = Math.max(0, initialDice() - (p.dice_count || 0));
-    if (lostCount > 0) {
-      lostWrap.appendChild(buildDiceRows(lostCount, { size: 'sm' }));
-    }
-    container.appendChild(lostWrap);
   }
 
   positionPlayers();
@@ -4820,13 +4838,12 @@ function renderMyDice(animate = false) {
   if (animate && !inReveal) animateRoll(row);
   syncTable3D({ rollMine: animate && !inReveal });
 
-  // Mostrar dados perdidos fuera del my-area, entre éste y el centro
+  // Mis dados perdidos, junto a mi nombre
   const lostCount = initialDice() - myDiceCount();
   const lostDiceEl = document.getElementById('my-lost-dice');
   lostDiceEl.innerHTML = '';
-  if (lostCount > 0) {
-    lostDiceEl.appendChild(buildDiceRows(lostCount, { size: 'sm' }));
-  }
+  for (let i = 0; i < lostCount; i++) lostDiceEl.appendChild(makeLostSlot());
+  lostDiceEl.style.display = lostCount > 0 && !S.isSpectator ? '' : 'none';
 }
 
 function escapeHtml(value) {
@@ -5174,7 +5191,7 @@ function updateBidProb() {
   const el = document.getElementById('bid-prob');
   if (!el) return;
   const isMyTurn = S.currentPid === S.playerId && S.phase === 'playing';
-  if (!isMyTurn || !S.myDice || S.myDice.length === 0) {
+  if (!isMyTurn || !S.myDice || S.myDice.length === 0 || S.bidQty === null || S.bidFace === null) {
     el.style.display = 'none';
     return;
   }
@@ -6075,89 +6092,99 @@ function positionPlayers() {
   const H = table.clientHeight;
   if (!W || !H) return;
 
-  // On narrow portrait screens the full rx would push cards off the edge
-  const isPortraitMobile = W < 769 && W < H;
-
-  // Centro y radios de la elipse (coincide con el ::after del CSS)
-  // En modo espectador se estira un poco la elipse y se baja el centro
-  const cx = W * 0.50;
-  const cy = H * (0.47 + (S.isSpectator ? 0.03 : 0));
-  // Con la mesa 3D las cartas se corren hacia el borde para no tapar cachos ni dados.
-  const out3d = window.Table3D?.isActive() ? 1.1 : 1;
-  const rx = W * (isPortraitMobile ? 0.38 : 0.42) * out3d;
-  const ry = H * (isPortraitMobile ? 0.30 : 0.32) * (S.isSpectator ? 1.15 : 1) * out3d;
-
   const cards = Array.from(table.querySelectorAll('.player-card[data-pid]'));
-  const N = cards.length;
-  if (N === 0) return;
-
-  // Arco superior: de ~210° a ~330° pasando por 270° (arriba en coords de pantalla)
-  // Para N jugadores: spread proporcional, máx 280°
-  // En modo espectador se usa el círculo completo (360°) para aprovechar toda la mesa
-  const fullCircle = S.isSpectator;
-  const arcDeg = fullCircle ? 360 : (N === 1 ? 0 : Math.min(280, 100 + (N - 1) * 40));
-  const startDeg = fullCircle ? 90 : (270 - arcDeg / 2);
-
-  // Margin keeps cards from being clipped by overflow:hidden on the table
-  const margin = isPortraitMobile ? 30 : 56;
-  const MAX_DIST = 150;
-  const MIN_CENTER_DIST = 120;
-
-  // Posiciones de dados perdidos (oponentes + propio)
-  const lostPositions = [];
-
-  cards.forEach((card, i) => {
-    const deg = N === 1 ? 270 : (fullCircle ? startDeg + i * (360 / N) : startDeg + i * (arcDeg / (N - 1)));
-    const rad = deg * Math.PI / 180;
-    const rawX = cx + rx * Math.cos(rad);
-    const rawY = cy + ry * Math.sin(rad);
-    const x = Math.max(margin, Math.min(W - margin, rawX));
-    const y = Math.max(margin, Math.min(H - margin, rawY));
-    card.style.left = `${x}px`;
-    card.style.top  = `${y}px`;
-
-    const pid = card.dataset.pid;
-    const lost = table.querySelector(`.player-lost-dice[data-for="${pid}"]`);
-    if (lost) {
-      const dist = Math.hypot(cx - rawX, cy - rawY);
-      const t = dist > 0 ? Math.min(0.50, MAX_DIST / dist) : 0.50;
-      const lx = rawX + (cx - rawX) * t;
-      const ly = rawY + (cy - rawY) * t;
-      lostPositions.push({ el: lost, lx, ly });
-    }
-    const ghostBadge = table.querySelector(`[data-ghost-for="${pid}"]`);
+  if (cards.length === 0) return;
+  const zone = seatZone(W, H);
+  const place = (card, x, y) => {
+    // Nunca fuera de la mesa, sea cual sea el tamaño de la carta.
+    const labelH = card.offsetHeight;
+    const halfW = Math.max(card.offsetWidth, zone?.w ?? 0) / 2 + Math.max(5, W * 0.02);
+    const halfH = (labelH + (zone?.h ?? 0)) / 2 + 5;
+    const left = Math.max(halfW, Math.min(W - halfW, x));
+    let top = Math.max(halfH, Math.min(H - halfH, y));
+    if (zone) {
+      // El nombre arriba y, debajo, el lugar de su cacho y sus dados sobre la mesa.
+      top += labelH / 2 - (labelH + zone.h) / 2;
+      card._zone = {
+        x: left - zone.die * 0.6, y: top + labelH / 2 + zone.h / 2 + zone.die * 0.24,
+        die: zone.die, lostDx: zone.die * 2.55,
+      };
+    } else card._zone = null;
+    card.style.left = `${left}px`;
+    card.style.top = `${top}px`;
+    const ghostBadge = table.querySelector(`[data-ghost-for="${card.dataset.pid}"]`);
     if (ghostBadge) {
-      const cardH = card.offsetHeight;
-      ghostBadge.style.left = `${x}px`;
-      ghostBadge.style.top = `${y + cardH / 2 + 14}px`;
+      ghostBadge.style.left = `${left}px`;
+      ghostBadge.style.top = `${top + card.offsetHeight / 2 + 12}px`;
     }
-  });
+  };
 
-  // Propios dados perdidos (solo si no es espectador)
-  if (!S.isSpectator) {
-    const myLost = document.getElementById('my-lost-dice');
-    const myArea = document.querySelector('.my-area');
-    let myPos = null;
-    if (myLost && myArea) {
-      const areaRect = myArea.getBoundingClientRect();
-      const tableRect = table.getBoundingClientRect();
-      const ax = areaRect.left + areaRect.width / 2 - tableRect.left;
-      const ay = areaRect.top + areaRect.height / 2 - tableRect.top;
-      const myDist = Math.hypot(cx - ax, cy - ay);
-      const myT = myDist > 0 ? Math.min(0.50, MAX_DIST / myDist) : 0.50;
-      const mlx = ax + (cx - ax) * myT;
-      const mly = ay + (cy - ay) * myT;
-      myPos = { el: myLost, lx: mlx, ly: mly };
-      lostPositions.push(myPos);
-    }
+  const extraH = zone?.h ?? 0;
+  if (window.innerHeight <= 500) placeCardsInRows(cards, W, H, place, 34, 0.47, extraH);
+  else if (window.innerWidth < 769) placeCardsInRows(cards, W, H, place, Math.max(50, H * 0.092), 0.5, extraH);
+  else if (zone) placeCardsInRows(cards, W, H, place, 8, 0.47, extraH, H * 0.05);
+  else placeCardsAround(cards, W, H, place);
+}
+
+// Con mesa 3D, espacio que ocupan sobre el paño el cacho, los dados destapados (hasta 3×2)
+// y los perdidos de cada rival. null en la vista 2D.
+function seatZone(W, H) {
+  if (!window.Table3D?.isActive()) return null;
+  const die = window.innerHeight <= 500 ? Math.min(W * 0.043, H * 0.062)
+    : window.innerWidth < 769 ? Math.min(W * 0.0605, H * 0.055, 40)
+    : Math.min(W * 0.045, H * 0.048, 44);
+  return { die, w: die * 5.35, h: die * (window.innerWidth < 769 ? 3 : 3.2) };
+}
+
+// Celulares: alrededor de un óvalo las cartas tapaban mis dados y la apuesta. Van en
+// filas, siguiendo el sentido de la mesa: hasta tres arriba y el resto a los lados de la apuesta.
+// `clear` deja libres los botones de arriba; `bidAt` es la altura del cuadro de apuesta y
+// `curve` baja los extremos de la fila superior para seguir la forma de la mesa.
+function placeCardsInRows(cards, W, H, place, clear, bidAt, extraH, curve = 0) {
+  const n = cards.length;
+  const cardH = Math.max(...cards.map(c => c.offsetHeight)) + extraH;
+  const topY = clear + cardH / 2;
+  const middleY = Math.max(topY + curve + cardH + 7, H * bidAt);
+  if (S.isSpectator) {
+    // Sin dados propios abajo: mitad arriba y mitad abajo.
+    const up = Math.ceil(n / 2);
+    const floor = window.innerHeight <= 500 ? 48 : 12; // en horizontal, los botones van abajo
+    const bottomY = Math.min(H - floor - cardH / 2, Math.max(H * 0.8, middleY + cardH));
+    cards.forEach((card, i) => {
+      const inTop = i < up;
+      const k = inTop ? i : n - 1 - i;
+      const count = inTop ? up : n - up;
+      const isEnd = curve && inTop && count > 2 && (k === 0 || k === count - 1);
+      const inset = isEnd ? W * 0.05 * (k ? -1 : 1) : 0;
+      place(card, W * (k + 0.5) / count + inset, inTop ? topY + (isEnd ? curve : 0) : bottomY);
+    });
+    return;
   }
+  const sides = n > 3;                       // uno a cada lado de la apuesta
+  const top = sides ? cards.slice(1, -1) : cards;
+  top.forEach((card, i) => {
+    const isEnd = top.length > 2 && (i === 0 || i === top.length - 1);
+    const inset = curve && isEnd ? W * 0.05 * (i ? -1 : 1) : 0;
+    place(card, W * (i + 0.5) / top.length + inset, topY + (isEnd ? curve : 0));
+  });
+  if (sides) {
+    place(cards[0], 0, middleY);
+    place(cards[n - 1], W, middleY);
+  }
+}
 
-  // Si alguno queda muy cerca del centro, ninguno muestra dados perdidos
-  const anyNearCenter = lostPositions.some(p => Math.hypot(cx - p.lx, cy - p.ly) < MIN_CENTER_DIST);
-  lostPositions.forEach(p => {
-    p.el.style.left = `${p.lx}px`;
-    p.el.style.top = `${p.ly}px`;
-    p.el.style.display = anyNearCenter ? 'none' : '';
+// Pantallas anchas en 2D: alrededor de la mesa, dejando libre el lado de mis dados.
+function placeCardsAround(cards, W, H, place) {
+  const n = cards.length;
+  const cx = W * 0.5, cy = H * (0.47 + (S.isSpectator ? 0.03 : 0));
+  const rx = W * 0.42;
+  const ry = H * 0.32 * (S.isSpectator ? 1.15 : 1);
+  const arc = S.isSpectator ? 360 : (n === 1 ? 0 : Math.min(244, 100 + (n - 1) * 36));
+  const start = S.isSpectator ? 90 : 270 - arc / 2;
+  cards.forEach((card, i) => {
+    const deg = n === 1 && !S.isSpectator ? 270 : start + i * (S.isSpectator ? 360 / n : arc / (n - 1));
+    const rad = deg * Math.PI / 180;
+    place(card, cx + rx * Math.cos(rad), cy + ry * Math.sin(rad));
   });
 }
 
@@ -6182,12 +6209,9 @@ function syncTable3D(opts) {
     if (!p) return;
     seats.push({
       pid,
-      x: parseFloat(card.style.left) || 0,
-      y: parseFloat(card.style.top) || 0,
-      w: card.offsetWidth,
-      h: card.offsetHeight,
       diceCount: p.dice_count || 0,
       lost: Math.max(0, initialDice() - (p.dice_count || 0)),
+      zone: card._zone || null,
       // Reveal: todos los dados. Obligado en póker indio: los ajenos que ves.
       revealed: S.phase === 'reveal' ? (S.revealDice[pid] || null) : (S.obligadoDice[pid] || null),
     });
@@ -6196,15 +6220,7 @@ function syncTable3D(opts) {
   const myRevealed = S.phase === 'reveal' ? S.revealDice[S.playerId] : null;
   const myDice = S.isSpectator ? []
     : myRevealed || (S.myDiceHidden ? Array(myDiceCount()).fill(0) : S.myDice);
-  // Zona del cuadro central (apuesta y resumen del reveal), siempre del mismo tamaño.
-  const W = table.clientWidth, H = table.clientHeight;
-  const [boxW, boxH, boxY] = window.innerHeight <= 500 ? [200, 90, 0.41]
-    : W < 700 ? [150, 100, 0.5] : [320, 210, 0.51];
-  const center = {
-    x0: (W - boxW) / 2, x1: (W + boxW) / 2, y0: H * boxY - boxH / 2, y1: H * boxY + boxH / 2,
-  };
   window.Table3D.sync({
-    center,
     phase: S.phase,
     isSpectator: S.isSpectator,
     myDice,
