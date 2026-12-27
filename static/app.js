@@ -3777,8 +3777,15 @@ async function uploadAudioSlot(slot, { nameInp, emojiInp, colorInp, fileInp, upl
 
 
 function onEmojiThrown(msg) {
-  animateEmojiThrow(msg.from_id, msg.target_id, msg.emoji);
-  if (msg.target_id === S.playerId) playSfxFor('emojiHit', msg.from_id);
+  // El sonido va con el golpe, no con el lanzamiento.
+  const onHit = () => {
+    triggerHitEffect(msg.target_id);
+    if (msg.target_id === S.playerId) playSfxFor('emojiHit', msg.from_id);
+  };
+  const seat = (pid) => (pid === S.playerId && !S.isSpectator ? null : pid);
+  const avoid = [...document.querySelectorAll('.game-table .player-card, .bid-area, .my-label')].map((el) => el.getBoundingClientRect());
+  if (window.Table3D?.throwEmoji(seat(msg.from_id), seat(msg.target_id), msg.emoji, { avoid, onHit })) return;
+  animateEmojiThrow(msg.from_id, msg.target_id, msg.emoji, onHit);
 }
 
 /**
@@ -4062,7 +4069,7 @@ function resetEmojiPopup() {
  * Anima un emoji con trayectoria parabólica hacia el receptor,
  * luego cae al "piso" (bottom del viewport) y da un bote con dirección dinámica.
  */
-function animateEmojiThrow(fromId, targetId, emoji) {
+function animateEmojiThrow(fromId, targetId, emoji, onHit) {
   const getCardCenter = pid => visibleCenter(pid === S.playerId && !S.isSpectator
     ? document.getElementById('self-card')
     : document.querySelector(`.player-card[data-pid="${pid}"]`));
@@ -4130,7 +4137,7 @@ function animateEmojiThrow(fromId, targetId, emoji) {
       requestAnimationFrame(flyFrame);
     } else {
       // Impacto sobre el receptor
-      triggerHitEffect(targetId);
+      onHit();
       // Pausa en el punto de impacto para que se vea bien, luego fase 2
       setTimeout(() => bounceFall(el, x1, y1, totalRot), 100);
     }
@@ -4205,18 +4212,18 @@ function animateEmojiThrow(fromId, targetId, emoji) {
 
     requestAnimationFrame(bounceFrame);
   }
+}
 
-  // ── Efecto de impacto en el receptor ─────────────────────────────────────
-  function triggerHitEffect(targetId) {
-    const hitEl = targetId === S.playerId
-      ? document.getElementById('self-card')
-      : document.querySelector(`.player-card[data-pid="${targetId}"]`);
-    if (!hitEl) return;
-    hitEl.classList.remove('emoji-hit');
-    void hitEl.offsetWidth;
-    hitEl.classList.add('emoji-hit');
-    hitEl.addEventListener('animationend', () => hitEl.classList.remove('emoji-hit'), { once: true });
-  }
+// Destello en la carta de quien recibe el emoji.
+function triggerHitEffect(targetId) {
+  const hitEl = targetId === S.playerId
+    ? document.getElementById('self-card')
+    : document.querySelector(`.player-card[data-pid="${targetId}"]`);
+  if (!hitEl) return;
+  hitEl.classList.remove('emoji-hit');
+  void hitEl.offsetWidth;
+  hitEl.classList.add('emoji-hit');
+  hitEl.addEventListener('animationend', () => hitEl.classList.remove('emoji-hit'), { once: true });
 }
 
 
