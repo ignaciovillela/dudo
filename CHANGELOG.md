@@ -16,6 +16,12 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.5.8] - 2026-12-27
+
+### Changed
+- Mesa 3D: los dados perdidos quedan juntos en un montoncito, casi tocándose, en vez de en fila (los tuyos también).
+- Mesa 3D: los rivales se reparten siguiendo el óvalo de la mesa, en vez de en dos filas.
+
 ## [0.5.7] - 2026-12-27
 
 ### Changed

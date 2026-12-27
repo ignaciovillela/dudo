@@ -1662,7 +1662,7 @@ input.input-error {
   .game-table.table-3d .active-turn-arrow { display: none; } /* el nombre ya se ilumina */
 }
 @media (min-width: 350px) and (max-width: 768px) { .game-table.table-3d .player-card-name { max-width: 15.5vw; } }
-@media (max-width: 345px) {
+@media (max-width: 370px) {
   .game-table .bid-area { min-width: 0; padding: 6px 9px; }
   .game-table .bid-visual { gap: 8px; }
   .game-table.table-3d .bid-area .no-bid-msg { max-width: 76px; }
