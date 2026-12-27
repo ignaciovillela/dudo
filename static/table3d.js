@@ -202,6 +202,19 @@
     return c;
   }
 
+  // Montoncito de dados perdidos, casi tocándose y sin quedar perfectos. Cada lugar va en dados:
+  // [hacia el centro de la mesa, hacia el lado].
+  const PILES = {
+    1: [[0, 0]],
+    2: [[0, -0.5], [0.16, 0.5]],
+    3: [[0, -0.5], [0.08, 0.52], [1.04, 0.06]],
+    4: [[0, -0.5], [0.07, 0.52], [1.02, -0.42], [1.08, 0.6]],
+    5: [[0, -1], [0.1, 0.02], [0, 1.04], [1.08, -0.5], [1.1, 0.54]],
+    6: [[0, -1], [0.08, 0.02], [0, 1.04], [1.04, -0.94], [1.1, 0.08], [1.03, 1.1]],
+  };
+  const PILE_YAW = [0.12, -0.1, 0.05, -0.13, 0.09, -0.06];
+  const PILE_GAP = 1.12;
+
   // Cuánto se pisan dos siluetas convexas en pantalla, en píxeles (negativo: separación).
   const AXES = Array.from({ length: 18 }, (_, i) => [Math.cos(i * Math.PI / 18), Math.sin(i * Math.PI / 18)]);
   function overlap(a, b) {
@@ -563,8 +576,8 @@
     }
 
     // ── Dados perdidos de cada rival ──
-    // Salen del cacho en fila hacia el centro de la mesa (en diagonal desde las esquinas), para
-    // que se vea de quién son. Si por ahí taparían algo, se prueba otra forma u otro ángulo cercano.
+    // Van juntos, pegados al cacho por el lado que mira al centro de la mesa (en diagonal desde las
+    // esquinas), para que se vea de quién son. Si ahí taparían algo, se prueba otro ángulo cercano.
 
     // Como groundToScreen, sin crear objetos: aquí se llama miles de veces.
     _toPx(x, y, z) {
@@ -595,34 +608,33 @@
 
     // Lugar de los `n` perdidos alrededor de `at`, sin pisar `own` (cacho o dados del jugador)
     // ni `others` (el resto de la mesa). `prefer`: lugar que conviene mantener.
-    _findLostSpot(at, die, n, pitch, own, others, prefer) {
+    _findLostSpot(at, die, n, own, others, prefer) {
       const size = die * 0.62, rad = Math.PI / 180;
       const toCenter = Math.atan2(this.layout.cz - at.z, -at.x);
-      // Hacia el centro cuántos y cuántas filas: primero en línea; con más de tres, en bloque.
-      const shapes = [...new Set(n <= 3 ? [n, 1, 2].filter((k) => k <= n) : n === 4 ? [2, 1, 4] : [3, 2, 1])];
-      // `turn`: cuánto se desvía la fila del centro. `from`: por qué lado del cacho empieza.
+      const pile = PILES[n];
+      // El montoncito tal cual, o de lado si así cabe mejor.
+      const shapes = n === 1 ? [pile] : [pile, pile.map(([f, w]) => [w - pile[0][1], f - 0.5])];
+      // `turn`: cuánto se desvía del centro. `from`: por qué lado del cacho empieza.
       const options = [];
-      shapes.forEach((along, i) => {
+      shapes.forEach((shape, i) => {
         for (let turn = -40; turn <= 40; turn += 10) {
           for (let from = -100; from <= 100; from += 10) {
             const moved = prefer ? (Math.abs(turn - prefer.turn) + Math.abs(from - prefer.from)) / 25 : 0;
-            options.push({ along, turn, from, cost: i * (n > 3 ? 2 : 4) + Math.abs(turn) / 6 + Math.abs(from) / 12 + moved });
+            options.push({ shape, turn, from, cost: i * 2 + Math.abs(turn) / 6 + Math.abs(from) / 12 + moved });
           }
         }
       });
       options.sort((a, b) => a.cost - b.cost);
       let best = null;
-      for (const { along, turn, from } of options) {
+      for (const { shape, turn, from } of options) {
         const a = toCenter + turn * rad, b = toCenter + from * rad;
         const ux = Math.cos(a), uz = Math.sin(a), vx = Math.cos(b), vz = Math.sin(b);
-        const step = size * (pitch.x + (pitch.z - pitch.x) * uz * uz);
-        const side = size * (pitch.x + (pitch.z - pitch.x) * ux * ux);
-        const rows = Math.ceil(n / along);
-        // Si empieza por un costado, la fila va centrada junto al cacho.
-        const back = (along - 1) / 2 * step * Math.sin(b - a) ** 2;
-        const cells = Array.from({ length: n }, (_, k) => {
-          const f = (k % along) * step - back, w = (Math.floor(k / along) - (rows - 1) / 2) * side;
-          return [ux * f - uz * w, uz * f + ux * w];
+        // Si empieza por un costado, va centrado junto al cacho.
+        const back = Math.max(...shape.map(([f]) => f)) / 2 * Math.sin(b - a) ** 2;
+        const gap = size * PILE_GAP;
+        const cells = shape.map(([f0, w]) => {
+          const f = f0 - back;
+          return [(ux * f - uz * w) * gap, (uz * f + ux * w) * gap];
         });
         const lay = (d) => cells.map(([x, z]) => ({ x: vx * d + x, z: vz * d + z }));
         const shapesAt = (dice) => dice.map((q) => this._dieShape(at.x + q.x, at.z + q.z, size, -a));
@@ -675,7 +687,7 @@
         const { cup, dice } = body.get(s);
         const others = [...ui, ...mine, ...placed];
         for (const o of seats) if (o !== s) others.push(...body.get(o).cup, ...body.get(o).dice);
-        const find = (own, prefer) => this._findLostSpot(s.group.position, s.dieSize, n, s.pitch, own, others, prefer);
+        const find = (own, prefer) => this._findLostSpot(s.group.position, s.dieSize, n, own, others, prefer);
         const near = find(cup.length ? cup : dice, s.lostPlan?.near);
         // Tampoco pisa el cacho: si no, se cruzarían mientras sube o baja.
         const far = cup.length ? find([...cup, ...dice], near) : near;
@@ -707,24 +719,23 @@
     }
 
     // Dados perdidos: apagados, sueltos sobre el paño fuera del cacho.
-    // `pitch`: distancia entre dados, en dados. Los míos van en columna; los de los rivales los ubica _planLost.
-    _setLostDice(holder, count, size, pitch = { x: 1.2, z: 1.35 }) {
+    // Quedan armados como los míos, al lado derecho; a los de los rivales los ubica _planLost.
+    _setLostDice(holder, count, size) {
       if (holder.lost.length !== count) {
         for (const d of holder.lost) holder.lostGroup.remove(d);
         holder.lost = Array.from({ length: count }, (_, i) => {
-          const d = this._makeDie(1 + ((i * 3 + 2) % 6), size, (i % 2 ? -1 : 1) * 0.12);
+          const d = this._makeDie(1 + ((i * 3 + 2) % 6), size, PILE_YAW[i]);
           d.userData.mesh.material = this.mats.dieLost;
           holder.lostGroup.add(d);
           return d;
         });
       }
-      // Hasta tres, en una columna; con más, en dos (ahí ya quedan pocos en juego).
-      const offs = this._gridOffsets(count, count <= 3 ? 1 : 2);
       holder.lost.forEach((d, i) => {
         d.userData.mesh.scale.setScalar(size);
         d.userData.mesh.position.y = size / 2;
         d.userData.shadow.scale.setScalar(size * 1.7);
-        d.position.set(offs[i][0] * size * pitch.x, 0, offs[i][1] * size * pitch.z);
+        const [x, z] = PILES[count][i];
+        d.position.set(x * size * PILE_GAP, 0, z * size * PILE_GAP);
       });
     }
 
@@ -776,7 +787,7 @@
         s.count = seat.revealed?.length || seat.diceCount;
         s.cupPivot.visible = s.shadow.visible = hasCup;
         // Los perdidos quedan siempre a la vista, al lado del cacho.
-        this._setLostDice(s, lostCount, size * 0.62, s.pitch);
+        this._setLostDice(s, lostCount, size * 0.62);
         this._applyCup(s, s.liftT);
 
         const values = seat.revealed?.length ? seat.revealed : Array(seat.diceCount).fill(0);
@@ -849,7 +860,7 @@
       this._setLostDice(this.myLost, myLost, L.oppDie * 0.8);
       // Pegados a los que me quedan.
       const myHalf = mine.length ? Math.max(...this.myDice.map((d) => d.position.x)) + L.die * 0.55 : 0;
-      this.myLost.lostGroup.position.set(myHalf + L.oppDie * (0.4 + 0.8 * (myLost > 3 ? 1.1 : 0.5)), 0, L.myZ);
+      this.myLost.lostGroup.position.set(myHalf + L.oppDie * 0.8, 0, L.myZ);
       this._planLost(snap);
     }
 

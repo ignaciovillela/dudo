@@ -6128,10 +6128,10 @@ function positionPlayers() {
     }
   };
 
-  const extraH = zone?.h ?? 0;
-  if (window.innerHeight <= 500) placeCardsInRows(cards, W, H, place, 34, 0.47, extraH);
-  else if (window.innerWidth < 769) placeCardsInRows(cards, W, H, place, Math.max(50, H * 0.092), 0.5, extraH);
-  else if (zone) placeCardsInRows(cards, W, H, place, 8, 0.47, extraH, H * 0.05);
+  const clear = window.innerHeight <= 500 ? 36 : Math.max(50, H * 0.092);
+  if (zone) placeCardsOnOval(cards, W, H, place, clear, zone.h);
+  else if (window.innerHeight <= 500) placeCardsInRows(cards, W, H, place, 34, 0.47);
+  else if (window.innerWidth < 769) placeCardsInRows(cards, W, H, place, clear, 0.5);
   else placeCardsAround(cards, W, H, place);
 }
 
@@ -6145,15 +6145,51 @@ function seatZone(W, H) {
   return { die, w: die * 5.35, h: die * (window.innerWidth < 769 ? 3 : 3.2) };
 }
 
-// Celulares: alrededor de un óvalo las cartas tapaban mis dados y la apuesta. Van en
-// filas, siguiendo el sentido de la mesa: hasta tres arriba y el resto a los lados de la apuesta.
-// `clear` deja libres los botones de arriba; `bidAt` es la altura del cuadro de apuesta y
-// `curve` baja los extremos de la fila superior para seguir la forma de la mesa.
-function placeCardsInRows(cards, W, H, place, clear, bidAt, extraH, curve = 0) {
+// Mesa 3D: siguiendo el óvalo. El del medio va bien arriba, entre los botones; los que
+// siguen, más abajo, y los de los lados pasan la mitad de la mesa. `clear` deja libres los
+// botones de las esquinas.
+const OVAL_SEATS = { // [ancho de la mesa, altura: 0 bajo los botones, 1 a los lados]
+  1: [[0.5, null]],
+  2: [[0.2, 0.4], [0.8, 0.4]],
+  3: [[0, 0.3], [0.5, null], [1, 0.3]],
+  4: [[0, 1], [0.27, 0], [0.73, 0], [1, 1]],
+  5: [[0, 1], [0.15, 0.1], [0.5, null], [0.85, 0.1], [1, 1]],
+};
+function placeCardsOnOval(cards, W, H, place, clear, extraH) {
   const n = cards.length;
   const cardH = Math.max(...cards.map(c => c.offsetHeight)) + extraH;
+  const topMost = W < 350 ? clear : 6; // en los más angostos no cabe entre los botones
+  const badge = 24; // el aviso de la jugada sale sobre el nombre
+  if (S.isSpectator || !OVAL_SEATS[n]) {
+    // Sin dados propios abajo: mitad arriba y mitad abajo, con los del medio más afuera.
+    const up = Math.ceil(n / 2);
+    const floor = window.innerHeight <= 500 ? 48 : 12; // en horizontal, los botones van abajo
+    cards.forEach((card, i) => {
+      const inTop = i < up;
+      const count = inTop ? up : n - up;
+      const k = inTop ? i : n - 1 - i;
+      const middle = count % 2 === 1 && k === (count - 1) / 2;
+      const x = W * (k + 0.5) / count;
+      if (inTop) place(card, x, (middle ? topMost : clear) + cardH / 2);
+      else place(card, x, middle ? H - 6 - cardH / 2 : Math.min(H - floor - cardH / 2, H * 0.78));
+    });
+    return;
+  }
+  const low = Math.max(H * 0.47, clear + cardH + badge + 4);
+  OVAL_SEATS[n].forEach(([x, down], i) => {
+    const top = down === null ? topMost : clear + (low - clear) * down;
+    place(cards[i], W * x, top + cardH / 2);
+  });
+}
+
+// Celulares en 2D: alrededor de un óvalo las cartas tapaban mis dados y la apuesta. Van en
+// filas, siguiendo el sentido de la mesa: hasta tres arriba y el resto a los lados de la apuesta.
+// `clear` deja libres los botones de arriba; `bidAt` es la altura del cuadro de apuesta.
+function placeCardsInRows(cards, W, H, place, clear, bidAt) {
+  const n = cards.length;
+  const cardH = Math.max(...cards.map(c => c.offsetHeight));
   const topY = clear + cardH / 2;
-  const middleY = Math.max(topY + curve + cardH + 7, H * bidAt);
+  const middleY = Math.max(topY + cardH + 7, H * bidAt);
   if (S.isSpectator) {
     // Sin dados propios abajo: mitad arriba y mitad abajo.
     const up = Math.ceil(n / 2);
@@ -6163,19 +6199,13 @@ function placeCardsInRows(cards, W, H, place, clear, bidAt, extraH, curve = 0) {
       const inTop = i < up;
       const k = inTop ? i : n - 1 - i;
       const count = inTop ? up : n - up;
-      const isEnd = curve && inTop && count > 2 && (k === 0 || k === count - 1);
-      const inset = isEnd ? W * 0.05 * (k ? -1 : 1) : 0;
-      place(card, W * (k + 0.5) / count + inset, inTop ? topY + (isEnd ? curve : 0) : bottomY);
+      place(card, W * (k + 0.5) / count, inTop ? topY : bottomY);
     });
     return;
   }
   const sides = n > 3;                       // uno a cada lado de la apuesta
   const top = sides ? cards.slice(1, -1) : cards;
-  top.forEach((card, i) => {
-    const isEnd = top.length > 2 && (i === 0 || i === top.length - 1);
-    const inset = curve && isEnd ? W * 0.05 * (i ? -1 : 1) : 0;
-    place(card, W * (i + 0.5) / top.length + inset, topY + (isEnd ? curve : 0));
-  });
+  top.forEach((card, i) => place(card, W * (i + 0.5) / top.length, topY));
   if (sides) {
     place(cards[0], 0, middleY);
     place(cards[n - 1], W, middleY);
