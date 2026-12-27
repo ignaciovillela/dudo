@@ -3207,7 +3207,7 @@ input.input-error {
 }
 
 .face-btn-name {
-  font-size: 0.48rem;
+  font-size: 0.62rem;
   color: var(--text-dim);
   text-align: center;
   line-height: 1.2;
@@ -4206,7 +4206,7 @@ input.input-error {
     50%       { box-shadow: 0 -6px 52px rgba(232,184,109,0.85); }
   }
   #bid-panel.my-turn::before {
-    content: '¡TU TURNO!';
+    content: none;
     display: block;
     text-align: center;
     font-family: 'Cinzel', serif;
@@ -4236,12 +4236,11 @@ input.input-error {
 
   /* ── Botones de sonido/notif: arriba para no tapar sidebar ── */
   .sound-control { bottom: auto; top: 8px; left: 8px; padding: 0 2px; }
-  .sound-toggle { width: 30px; height: 30px; font-size: 0.85rem; }
   .sound-control:hover .volume-slider,
   .sound-control:focus-within .volume-slider { width: 60px; max-width: 60px; }
-  .notif-toggle { bottom: auto; top: 12px; left: 48px; }
+  .notif-toggle { bottom: auto; top: 8px; left: 48px; }
   .audio-manager-toggle { bottom: auto; top: 12px; left: 86px; }
-  .voice-toggle { bottom: auto; top: 12px; left: 86px; }
+  .voice-toggle { bottom: auto; top: 8px; left: 88px; }
   /* El lobby empieza (y se desplaza) por debajo de esos botones, para que no lo tapen. */
   #lobby-screen { border-top: 48px solid transparent; }
 
@@ -4287,7 +4286,7 @@ input.input-error {
   /* Face-picker: limitar tamaño de dado a ~40 px */
   .face-picker { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
   .face-btn { padding: 3px 1px; border-radius: 7px; border-width: 1.5px; }
-  .face-btn-name { font-size: 0.4rem; }
+  .face-btn-name { font-size: 0.6rem; }
 
   /* Qty-grid: fila única con scroll horizontal */
   .qty-grid {
@@ -4442,7 +4441,6 @@ input.input-error {
   .player-card-avatar { font-size: 0.9rem; }
   /* Más arriba y junto: en esta altura la apuesta quedaba encima de tus dados. */
   .table-center { top: 47%; gap: 6px; }
-  .voice-toggle { left: 96px; }
 
   /* Mi área más compacta */
   .my-area      { bottom: 5px; padding: 5px 10px 7px; gap: 4px; }
@@ -4710,3 +4708,195 @@ input.input-error {
 }
 .lp-seo-links a { color: var(--gold); text-decoration: none; }
 .lp-seo-links a:hover { text-decoration: underline; }
+
+/* ══════════════════════════  PULIDO DE USO (0.6.0)  ══════════════════════════ */
+
+/* Foco visible en todo lo que se puede usar con teclado */
+:where(button, a, summary, [tabindex]):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.timeout-input:focus-visible + .timeout-opt { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* Sonido, avisos y voz: un solo juego de botones, mismo alto y misma línea */
+.sound-control { padding: 0; height: 36px; opacity: 1; background: rgba(0,0,0,0.45); }
+.sound-toggle, .notif-toggle, .voice-toggle { width: 36px; height: 36px; font-size: 0.9rem; }
+.sound-toggle { width: 34px; height: 34px; }
+.notif-toggle, .voice-toggle { background: rgba(0,0,0,0.45); border-color: rgba(232,184,109,0.28); color: var(--gold); opacity: 1; }
+.notif-toggle { left: 54px; }
+.voice-toggle { left: 94px; }
+.sound-control:hover .volume-slider,
+.sound-control:focus-within .volume-slider { margin-right: 12px; }
+/* Al abrirse, el volumen pasa por encima de los otros dos en vez de quedar debajo. */
+.sound-control:hover, .sound-control:focus-within { z-index: 81; background: #0b1c11; }
+
+/* ── Portada ── */
+.lp-learn-link { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; white-space: nowrap; }
+.lp-learn-link > span:first-of-type { text-decoration: underline; text-underline-offset: 3px; }
+.lp-learn-link .tut-new-badge { margin-left: 2px; }
+.lp-seo-links { gap: 6px 20px; }
+.avatar-picker-wrap { position: relative; }
+#lobby-form .avatar-toggle { position: absolute; right: 0; bottom: calc(100% + 2px); padding: 6px 12px; }
+.lp-solo { display: grid; gap: 8px; }
+.btn-solo {
+  width: 100%;
+  padding: 13px;
+  font-weight: 700;
+  border-radius: 12px;
+  background: rgba(232,184,109,0.12);
+  border: 1px solid rgba(232,184,109,0.45);
+  color: var(--gold);
+}
+.btn-solo:hover { background: rgba(232,184,109,0.22); }
+.lp-solo-levels { display: flex; gap: 6px; }
+.lp-solo-levels .timeout-opt { flex: 1; min-width: 0; justify-content: center; text-align: center; padding: 8px 2px; }
+
+/* ── Sala: lo que falta para empezar y sus botones, siempre a la vista ── */
+.lp-dock {
+  position: sticky;
+  bottom: -32px; /* el relleno del panel: queda pegado al borde de la pantalla */
+  z-index: 5;
+  display: grid;
+  gap: 10px;
+  margin: 0 -8px;
+  padding: 10px 8px max(10px, env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(5,15,9,0) 0, #06110a 14px);
+}
+.lp-dock .lp-status { background-color: #0d1a12; }
+.lp-dock .lp-status--you { background-color: #1d1d11; }
+.lp-dock .lp-status--ready { background-color: #0c2416; }
+
+/* ── Mi turno ── */
+.wait-msg {
+  margin: 0 0 10px;
+  min-height: 1.4em;
+  line-height: 1.4;
+  font-size: 0.86rem;
+  font-style: normal;
+  color: #b9c5d3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+#bid-panel.my-turn .wait-msg { color: var(--gold); font-weight: 700; }
+/* Esperando se apaga solo lo que no se puede usar: dudar y calzar fuera de turno sí se puede. */
+#bid-panel .face-btn:disabled { opacity: 0.45; }
+#bid-panel .qty-cell:disabled { opacity: 0.35; }
+#bid-panel .qty-cell.qty-invalid { opacity: 0.25; }
+#btn-bid { white-space: nowrap; gap: 5px; }
+.face-btn-name { font-size: 0.56rem; white-space: nowrap; letter-spacing: -0.01em; }
+#btn-bid .bid-verb { font-weight: 500; }
+#btn-bid.bid-invalid {
+  opacity: 1;
+  background: rgba(41,128,185,0.16);
+  color: #a9c9de;
+  box-shadow: inset 0 0 0 1px rgba(41,128,185,0.45);
+}
+#btn-bid.bid-invalid:disabled { opacity: 0.4; }
+
+/* La probabilidad guarda su lugar en escritorio aunque aún no haya apuesta elegida. */
+@media (min-width: 769px) and (min-height: 501px) {
+  #bid-prob { min-height: 27px; }
+  #bid-prob[style*="none"] { display: inline-block !important; visibility: hidden; }
+}
+
+/* ── Resultado de la ronda ── */
+.reveal-result { font-weight: 500; }
+.rr-what { font-size: 0.92em; color: #c9d3dc; line-height: 1.35; }
+.rr-effect { font-size: 1.18em; font-weight: 700; color: var(--cream); line-height: 1.3; margin-top: 2px; }
+.rr-effect.rr-lose { color: #ff8f80; }
+.rr-effect.rr-win  { color: #62e09a; }
+.reveal-count.rc-under .rc-num { color: #ff8f80; }
+
+/* Rival pegado al borde superior: su aviso va sobre el nombre; encima salía cortado. */
+.game-table.table-3d .player-card.seat-top .player-action-badge {
+  top: 0; left: 0; right: 0; bottom: 0;
+  transform: none;
+  animation: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+}
+
+/* ── Menú de un rival: expulsar (anfitrión) ── */
+.ef-kick {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 0;
+  border-top: 1px solid rgba(255,255,255,0.1);
+  background: none;
+  color: #ff9d90;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.ef-kick:hover { background: rgba(231,76,60,0.14); }
+
+/* ── Fin de la partida: las acciones no se pierden bajo el resumen ── */
+.go-standings .stat-empty { display: none; }
+.game-over-box { padding-bottom: 0; }
+.go-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  align-self: stretch;
+  margin-inline: -44px;
+  padding: 16px 44px max(14px, env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(8,21,9,0) 0, #081509 14px);
+}
+.go-rematch-hint { margin: 0; }
+/* Un logro recién ganado no puede tapar «Revancha» */
+.game-over-overlay[style*="flex"] ~ .toast { top: 12px; bottom: auto; }
+
+@media screen and (max-width: 768px) and (orientation: portrait) {
+  #lobby-screen { border-top-width: 52px; }
+  .lobby-panel { padding: 16px 16px 0; overflow: visible; }
+  .lp-card--form { padding-bottom: 24px; }
+  .lp-dock { bottom: 0; margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+  .lp-dock .lp-actions .btn-spec { padding-block: 6px; }
+
+  #bid-panel { border-top: 2px solid transparent; }
+  .wait-msg { margin: 0 0 6px; font-size: 0.86rem; }
+  .face-btn { padding: 3px 1px 2px; }
+  .face-btn-name { font-size: 0.6rem; letter-spacing: 0; }
+  .face-btn .die { width: 22px; }
+  #btn-bid { padding-inline: 4px; }
+
+  /* Ronda, dados, reglas y salir en una sola línea: antes los números quedaban cortados */
+  .panel-stats { padding: 4px 10px; }
+  .panel-stats .stat { flex-direction: row; gap: 7px; min-height: 32px; }
+  .panel-stats .stat-divider { height: 18px; }
+  .panel-stats .stat-val { font-size: 1.05rem; }
+  .panel-stats #btn-table3d,
+  .panel-stats #btn-table3d + .stat-divider { display: none !important; } /* ya está en la esquina de la mesa */
+
+  .game-over-box { padding: 20px 14px 0; gap: 10px; border-radius: 20px; }
+  .go-actions { gap: 8px; margin-inline: -14px; padding-inline: 14px; }
+  .go-actions .btn { flex: 1; white-space: nowrap; }
+  .go-actions .go-btn { flex: 1 0 100%; order: -1; }
+  .game-over-overlay[style*="flex"] ~ .toast { top: auto; bottom: 150px; }
+  .go-rematch-hint { position: static; padding-bottom: 14px; }
+}
+@media (max-width: 370px) {
+  #btn-bid { font-size: 0.8rem; }
+  #btn-bid .bid-verb { display: none; }
+}
+
+@media screen and (orientation: landscape) and (max-height: 500px) {
+  /* En horizontal no cabe la presentación: se montaba con los botones de abajo */
+  .brand-aka, .brand-divider, .brand-features, .lobby-brand .btn-learn { display: none; }
+  .lobby-panel { padding: 16px 24px; }
+  .lp-dock { bottom: -16px; }
+  .lp-dock .lp-status { padding: 6px 10px; }
+  .lp-dock .btn-ready-main, .lp-dock .btn-start-main { padding: 10px; }
+  .wait-msg { margin: 0 0 4px; font-size: 0.74rem; }
+  #btn-bid .bid-verb { display: none; }
+  .go-dice-row { display: none; }
+  .game-over-box { padding: 16px 24px 0; gap: 8px; }
+  .go-actions { margin-inline: -24px; padding: 14px 24px 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-iteration-count: 1 !important; }
+}

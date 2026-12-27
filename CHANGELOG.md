@@ -16,6 +16,24 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.6.0] - 2026-12-27
+
+### Added
+- Portada: botón **Jugar contra bots** con cuatro dificultades. Crea una sala privada con tres bots y empieza la partida; recuerda la última dificultad.
+- Panel de apuesta: una línea fija dice de quién es el turno y qué se puede hacer («Tu turno: sube, duda o calza», «Juega Nexus. Puedes dudar o calzar»).
+
+### Changed
+- El botón de apostar dice lo que se va a apostar («Apostar 5 Cuadras») o lo que falta («Elige una pinta», «Mínimo 5 Cuadras»), y las cantidades que no sirven con ninguna pinta aparecen apagadas.
+- Los botones de juego ya no cambian de lugar al llegar el turno, y «¡Dudo!» y «¡Calzo!» se ven encendidos cuando se pueden usar fuera de turno.
+- Resultado de la ronda contado desde quien mira: «Dudaste a Sísifo y fallaste», «Pierdes un dado».
+- Sala: «¡Listo!» e «Iniciar Juego» quedan siempre a la vista. Fin de la partida: «Revancha» también, y la tabla omite las columnas sin datos.
+- Expulsar durante la partida pasa al menú que se abre sobre el rival; junto al nombre solo aparece si se desconectó.
+- Celular: ronda y dados en una línea que ya no se corta, nombres de las pintas más grandes, y sonido, avisos y voz alineados. En horizontal, la portada ya no se monta con esos botones.
+- Foco visible en todos los controles con teclado.
+
+### Fixed
+- El «¡DUDO!» o «¡CALZO!» del rival de arriba al centro salía cortado por el borde de la pantalla.
+
 ## [0.5.8] - 2026-12-27
 
 ### Changed
