@@ -2061,6 +2061,7 @@ function onConnected(msg) {
 }
 
 function onJoined(msg) {
+  window.Table3D?.preload();
   S.isSpectator = false;
   // Siempre se entra al lobby: descartar lo que quede de una partida en otra sala.
   S.phase       = 'lobby';

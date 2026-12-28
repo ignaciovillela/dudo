@@ -1953,6 +1953,11 @@
     // Muestra hacia dónde gira la ronda. false: no se pudo (se usa la versión 2D).
     showDirection(clockwise) { return this.isActive() && this._scene.showDirection(clockwise); },
 
+    // Baja el motor 3D mientras se espera en la sala: la mesa aparece de inmediato al empezar.
+    preload() {
+      if (this.supported && this.enabled) import(THREE_URL).catch(() => { /* se reintenta al jugar */ });
+    },
+
     showsLabel() { return this.isActive() && !!this._scene.label?.visible; },
 
     celebrate(pid) { if (this.isActive()) this._scene.celebrate(pid); },

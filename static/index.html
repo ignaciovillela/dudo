@@ -64,13 +64,12 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Inter:wght@300;400;500;600&display=swap" media="print" onload="this.media='all'" />
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Inter:wght@300;400;500;600&display=swap" /></noscript>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" integrity="sha512-Evv84Mr4kqVGRNSgIGL/F/aIDqQb7xQ2vcrdIwxfjThSH8CSR7PBEakCr51Ck+w+/U6swU2Im1vVX0SVk9ABhg==" crossorigin="anonymous" referrerpolicy="no-referrer" media="print" onload="this.media='all'" />
-  <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" integrity="sha512-Evv84Mr4kqVGRNSgIGL/F/aIDqQb7xQ2vcrdIwxfjThSH8CSR7PBEakCr51Ck+w+/U6swU2Im1vVX0SVk9ABhg==" crossorigin="anonymous" referrerpolicy="no-referrer" /></noscript>
+  <link rel="stylesheet" href="/static/icons.css" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
 
-<div class="sound-control" role="group" aria-label="Control de volumen">
+<div class="sound-control" role="region" aria-label="Control de volumen">
   <button id="btn-sound" class="sound-toggle" type="button" onclick="toggleSound()" aria-pressed="false" aria-label="Silenciar sonido" title="Silenciar sonido">
     <i class="fa-solid fa-volume-high" aria-hidden="true"></i>
   </button>
@@ -132,7 +131,7 @@
       <!-- Form: unirse -->
       <div class="lp-card lp-card--form" id="lobby-form">
         <div class="lp-card-header">
-          <h2 class="lp-card-title">Entrar a partida</h2>
+          <h2 class="lp-card-title"><span class="sr-only">Dudo: </span>Entrar a partida</h2>
           <button class="lp-learn-link" type="button" onclick="openTutorial()" data-tutorial-badge>
             <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i> <span>¿Primera vez? Aprende en 3 minutos</span>
           </button>
@@ -398,6 +397,7 @@
 
 <!-- ═══════════════════════════════  GAME  ═══════════════════════════════ -->
 <div id="game-screen" class="screen" style="display:none" role="main">
+  <h1 class="sr-only">Partida de Dudo</h1>
   <div class="game-layout">
 
     <!-- ── Table ── -->
@@ -419,7 +419,7 @@
           <span id="turn-countdown" class="turn-countdown" style="display:none"></span>
           <span id="timeout-action-hint" class="timeout-action-hint" style="display:none"></span>
           <span id="spectator-count" class="spectator-count" style="display:none"></span>
-          <span id="direction-indicator" class="direction-indicator" style="display:none" onclick="toggleDirection()" title="Cambiar sentido"></span>
+          <button id="direction-indicator" class="direction-indicator" type="button" style="display:none" onclick="toggleDirection()" title="Cambiar sentido"></button>
         </div>
 
         <div id="bid-area" class="bid-area">
@@ -550,8 +550,8 @@
 
       <!-- Log -->
       <div class="panel panel-log">
-        <h3 class="panel-title"><i class="fa-solid fa-scroll" aria-hidden="true"></i> Registro</h3>
-        <div id="game-log" class="game-log"></div>
+        <h2 class="panel-title"><i class="fa-solid fa-scroll" aria-hidden="true"></i> Registro</h2>
+        <div id="game-log" class="game-log" role="log" aria-label="Registro de la partida" tabindex="0"></div>
       </div>
     </aside>
   </div>
@@ -586,15 +586,15 @@
         <thead>
           <tr>
             <th class="go-th-num">#</th>
-            <th class="go-th-player"></th>
-            <th class="stat-cell" data-tooltip="Racha máxima: Mayor racha consecutiva de dudos/calzos acertados">🔥</th>
-            <th class="stat-cell" data-tooltip="Pasos: Veces que cediste el turno">👣</th>
-            <th class="stat-cell" data-tooltip="Gavilanes: Dudos/calzos fuera de turno acertados">🦅</th>
-            <th class="stat-cell" data-tooltip="Revivir fantasma: Veces que reviviste como fantasma">👻</th>
-            <th class="stat-cell" data-tooltip="Dudo más difícil: Mayor diferencia entre lo apostado y lo real">💎</th>
-            <th class="stat-cell" data-tooltip="Dados perdidos: Dados que perdiste durante la partida">💀</th>
-            <th class="stat-cell calzo-col" data-tooltip="Calzo recuperado: Dados que recuperaste con calzo exacto en tu turno">♻️</th>
-            <th class="stat-cell" data-tooltip="Dados quitados: Dados que hiciste perder a otros">⚔️</th>
+            <th class="go-th-player">Jugador</th>
+            <th class="stat-cell" data-tooltip="Racha máxima: Mayor racha consecutiva de dudos/calzos acertados"><span aria-hidden="true">🔥</span><span class="go-th-name">Racha</span></th>
+            <th class="stat-cell" data-tooltip="Pasos: Veces que cediste el turno"><span aria-hidden="true">👣</span><span class="go-th-name">Pasos</span></th>
+            <th class="stat-cell" data-tooltip="Gavilanes: Dudos/calzos fuera de turno acertados"><span aria-hidden="true">🦅</span><span class="go-th-name">Gavilán</span></th>
+            <th class="stat-cell" data-tooltip="Revivir fantasma: Veces que reviviste como fantasma"><span aria-hidden="true">👻</span><span class="go-th-name">Revivió</span></th>
+            <th class="stat-cell" data-tooltip="Dudo más difícil: Mayor diferencia entre lo apostado y lo real"><span aria-hidden="true">💎</span><span class="go-th-name">Mejor dudo</span></th>
+            <th class="stat-cell" data-tooltip="Dados perdidos: Dados que perdiste durante la partida"><span aria-hidden="true">💀</span><span class="go-th-name">Perdidos</span></th>
+            <th class="stat-cell calzo-col" data-tooltip="Calzo recuperado: Dados que recuperaste con calzo exacto en tu turno"><span aria-hidden="true">♻️</span><span class="go-th-name">Recuperó</span></th>
+            <th class="stat-cell" data-tooltip="Dados quitados: Dados que hiciste perder a otros"><span aria-hidden="true">⚔️</span><span class="go-th-name">Quitados</span></th>
           </tr>
         </thead>
         <tbody></tbody>
@@ -805,7 +805,7 @@
 </div>
 
 <!-- Toast -->
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 <div id="reconnect-banner" class="reconnect-banner" style="display:none"></div>
 
 <!-- Direction change overlay -->

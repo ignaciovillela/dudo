@@ -1,3 +1,6 @@
+import pathlib
+import re
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -50,3 +53,16 @@ def test_heartbeat_is_answered(client):
         ws.receive_json()
         ws.send_json({"type": "ping"})
         assert ws.receive_json() == {"type": "pong"}
+
+
+def test_every_icon_used_is_in_the_trimmed_font():
+    """static/icons.css trae solo los íconos en uso: al agregar uno hay que correr scripts/build-icons.py."""
+    static = pathlib.Path(main.__file__).parent / "static"
+    css = (static / "icons.css").read_text(encoding="utf-8")
+    for path in [static / "index.html", *static.glob("*.js")]:
+        for name in set(re.findall(r"fa-(?:solid|regular)\s+fa-([a-z0-9-]+)", path.read_text(encoding="utf-8"))):
+            assert f".fa-{name}::before" in css, f"falta fa-{name} ({path.name})"
+
+
+def test_assets_are_versioned_only_once(client):
+    assert not re.search(r"\?v=\d+\?v=", client.get("/").text)
