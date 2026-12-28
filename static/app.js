@@ -1437,6 +1437,27 @@ const SFX = {
     playTone(330, 0.12, { type: 'triangle', volume: 0.045, pan });
     playTone(311, 0.3, { type: 'triangle', delay: 0.16, volume: 0.04, pan });
   },
+  blink(pan = 0) {
+    playTone(520, 0.07, { type: 'triangle', volume: 0.05, pan });
+    playTone(390, 0.16, { type: 'triangle', delay: 0.09, volume: 0.045, pan });
+  },
+  offer(pan = 0) {
+    playTone(494, 0.07, { type: 'sine', volume: 0.045, pan });
+    playTone(659, 0.1, { type: 'sine', delay: 0.08, volume: 0.045, pan });
+  },
+  // Dos vasos que chocan: agudos que quedan sonando.
+  clink(pan = 0) {
+    playTone(2350, 0.4, { type: 'sine', volume: 0.05, pan });
+    playTone(3140, 0.3, { type: 'sine', delay: 0.015, volume: 0.03, pan });
+    playNoiseBurst(0.03, { freq: 4200, q: 1.5, volume: 0.04, pan });
+  },
+  clap(pan = 0) {
+    playNoiseBurst(0.09, { freq: 1500, q: 0.7, volume: 0.16, pan });
+    playNoiseBurst(0.05, { freq: 700, q: 0.8, delay: 0.008, volume: 0.1, pan });
+  },
+  luck(pan = 0) {
+    [784, 988, 1175, 1568].forEach((f, i) => playTone(f, 0.14, { type: 'sine', delay: i * 0.09, volume: 0.032, pan }));
+  },
   emojiHit(pan = 0) {
     // Sonido al recibir un emoji: "pop" suave con dos tonos cortos
     playTone(800, 0.04, { type: 'sine', volume: 0.04, pan });
@@ -2067,6 +2088,8 @@ function onGhostFailed(msg) {
   S.ghostFailures = msg.ghost_failures;
   updateEliminatedGhostUI();
   window.Table3D?.ghostFail();
+  // Se desinfla un momento. Solo yo lo veo.
+  document.querySelector('#self-card .ghost-chip')?.animate?.({ scale: ['1', '1.25 0.55', '0.7 1.2', '1'], rotate: ['0deg', '-14deg', '12deg', '0deg'] }, { duration: 900, easing: 'ease-out' });
   syncTable3D();
   showToast('👻 Gavilán fantasma falló — nadie se dio cuenta', true);
 }
@@ -4096,13 +4119,10 @@ function sendGesture(kind, targetId = null) {
 const cardOf = (pid) => (pid === S.playerId && !S.isSpectator
   ? document.getElementById('self-card') : document.querySelector(`.player-card[data-pid="${pid}"]`));
 
-// Sin 3D: la tarjeta (o la mesa) se mueve un momento.
-function nudge(el, className) {
-  if (!el) return;
-  el.classList.remove(className);
-  void el.offsetWidth;
-  el.classList.add(className);
-  el.addEventListener('animationend', () => el.classList.remove(className), { once: true });
+// La mesa 3D dibuja sus gestos y fantasmas; en 2D lo hace gestures.js.
+function playGesture(name, args3d, args2d, opts) {
+  if (window.Table3D?.isActive()) return Table3D[name](...args3d, { avoid: tableAvoid(), ...opts });
+  return !!window.Gestures2D?.[name](...args2d, opts);
 }
 
 function showScare(fromId, targetId) {
@@ -4111,34 +4131,110 @@ function showScare(fromId, targetId) {
     triggerHitEffect(targetId);
     if (targetId === S.playerId && 'vibrate' in navigator) navigator.vibrate([60, 40, 90]);
   };
-  if (window.Table3D?.ghostScare(seatOf(fromId), seatOf(targetId), { onHit })) return;
-  animateEmojiThrow(fromId, targetId, '👻', onHit);
+  if (!playGesture('scare', [seatOf(fromId), seatOf(targetId)], [cardOf(fromId), cardOf(targetId)], { onHit })) onHit();
 }
+
+// Los que se responden devolviéndolos: qué se dibuja, qué dice el botón y qué queda en el registro.
+const REPLY_GESTURES = {
+  stare: { icon: '👀', answer: 'Sostener la mirada', offered: 'te mira fijo' },
+  toast: { icon: '🍺', answer: '¡Salud!', offered: 'brinda contigo', done: 'brindan', sfx: 'clink' },
+  five: { icon: '✋', answer: 'Chocar', offered: 'te ofrece la mano', done: 'chocan los cinco', sfx: 'clap' },
+};
+const REPLY_MS = 8000; // el servidor espera 9 s
 
 function onGesture(msg) {
   const { kind, from_id: from, target_id: target } = msg;
   if (S.phase !== 'playing' && S.phase !== 'reveal') return;
-  const avoid = tableAvoid();
+  const one = [[seatOf(from)], [cardOf(from)]];
+  const two = [[seatOf(from), seatOf(target)], [cardOf(from), cardOf(target)]];
+  const sound = (name) => ({ onHit: () => playSfxFor(name, from) });
+  const nameOf = (pid) => (pid === S.playerId && !S.isSpectator ? 'Tú' : S.players[pid]?.name || msg.from_name);
+  const gesture = REPLY_GESTURES[kind];
   if (kind === 'scare') {
     showScare(from, target);
-  } else if (kind === 'stare') {
-    const onHit = () => playSfxFor('stare', from);
-    if (!window.Table3D?.stare(seatOf(from), seatOf(target), { avoid, onHit })) animateEmojiThrow(from, target, '👀', onHit);
-    if (target === S.playerId && !S.isSpectator) log(`👀 ${msg.from_name} te mira fijo`, 'chat');
   } else if (kind === 'knock') {
-    const onHit = () => playSfxFor('knock', from);
-    if (!window.Table3D?.knock(seatOf(from), { avoid, onHit })) {
-      onHit();
-      nudge(document.querySelector('.table-center'), 'table-knock');
-      document.querySelectorAll('#other-players .player-card, #self-card .dice-container').forEach((el) => nudge(el, 'table-knock'));
+    if (!playGesture('knock', ...one, sound('knock'))) playSfxFor('knock', from);
+  } else if (kind === 'rattle' || kind === 'luck') {
+    playSfxFor(kind, from);
+    playGesture(kind, ...one);
+  } else if (gesture && msg.reply) {
+    hideGestureReply(target);
+    if (kind === 'stare') {
+      // Cada par de ojos junto a su dueño, mirando al rival.
+      const loser = msg.loser_id;
+      playGesture('stare', ...two, { duel: true, loses: loser === from, ...sound('stare') });
+      playGesture('stare', two[0].slice().reverse(), two[1].slice().reverse(), { duel: true, loses: loser === target });
+      setTimeout(() => {
+        if (S.phase !== 'playing' && S.phase !== 'reveal') return;
+        playSfxFor('blink', loser);
+        log(`👀 Duelo de miradas: ${loser === S.playerId && !S.isSpectator ? 'pestañeaste' : `${nameOf(loser)} pestañeó`} primero`, 'chat');
+        if (S.phase === 'playing') _showQuickChatBubble(loser, '¡Pestañeé!');
+      }, 2750);
+    } else {
+      const key = `${target}>${from}:${kind}`;
+      playGesture('meet', [key, gesture.icon, ...two[0]], [key, gesture.icon, ...two[1]], sound(gesture.sfx));
+      const mine = !S.isSpectator && (from === S.playerId || target === S.playerId);
+      const other = from === S.playerId ? target : from;
+      log(`${gesture.icon} ${mine ? `Tú y ${nameOf(other)}` : `${nameOf(target)} y ${nameOf(from)}`} ${gesture.done}`, 'chat');
     }
-  } else if (kind === 'rattle') {
-    playSfxFor('rattle', from);
-    if (!window.Table3D?.rattle(seatOf(from))) {
-      const card = cardOf(from);
-      nudge(card?.querySelector('.player-card-dice, .dice-container') || card, 'cup-rattle');
+  } else if (gesture) {
+    if (kind === 'stare') {
+      playGesture('stare', ...two, sound('stare'));
+    } else {
+      const key = `${from}>${target}:${kind}`;
+      playGesture('offer', [key, gesture.icon, ...two[0]], [key, gesture.icon, ...two[1]], sound('offer'));
+    }
+    if (target === S.playerId && !S.isSpectator) {
+      log(`${gesture.icon} ${msg.from_name} ${gesture.offered}`, 'chat');
+      showGestureReply(kind, from);
     }
   }
+}
+
+// Botón para responder: va sobre mi nombre, donde no tapa la mesa ni los controles.
+let _replyTimer = null;
+function showGestureReply(kind, fromId) {
+  hideGestureReply();
+  const label = document.querySelector('#self-card .my-label')?.getBoundingClientRect();
+  if (!label?.width) return;
+  const { icon, answer } = REPLY_GESTURES[kind];
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'gesture-reply';
+  btn.className = 'gesture-reply';
+  btn.dataset.from = fromId;
+  btn.style.left = `${label.left + label.width / 2}px`;
+  // Con las tarjetas 2D mis dados van justo debajo: el botón se corre hacia arriba para no pisarlos.
+  const dice = window.Table3D?.isActive() ? null : document.querySelector('#my-dice-row .die')?.getBoundingClientRect();
+  btn.style.top = `${Math.min(label.top + label.height / 2, dice ? dice.top - 23 : Infinity)}px`;
+  btn.style.setProperty('--ms', `${REPLY_MS}ms`);
+  btn.innerHTML = `<span aria-hidden="true">${icon}</span> ${answer}`;
+  btn.setAttribute('aria-label', `${answer}: ${S.players[fromId]?.name || ''} ${REPLY_GESTURES[kind].offered}`);
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    send({ type: 'gesture', kind, target_id: fromId });
+    hideGestureReply();
+  });
+  document.body.appendChild(btn);
+  _replyTimer = setTimeout(hideGestureReply, REPLY_MS);
+}
+function hideGestureReply(onlyFrom = null) {
+  const btn = document.getElementById('gesture-reply');
+  if (!btn || (typeof onlyFrom === 'string' && btn.dataset.from !== onlyFrom)) return;
+  clearTimeout(_replyTimer);
+  btn.remove();
+}
+window.addEventListener('resize', () => hideGestureReply());
+
+// En 2D el fantasma se levanta de la tarjeta la primera vez que aparece.
+const _hadGhost = new Map();
+function noteGhost(pid, card) {
+  const now = !!card?.querySelector('.ghost-chip');
+  if (now && _hadGhost.get(pid) === false && S.phase !== 'lobby' && !window.Table3D?.isActive()) {
+    window.Gestures2D?.rise(card);
+    playSfxFor('rise', pid);
+  }
+  _hadGhost.set(pid, now);
 }
 
 // Cómo está el fantasma de alguien: ver _ghostParts en table3d.js.
@@ -4154,7 +4250,7 @@ function ghostStateOf(pid) {
 function makeGhostChip(state) {
   const el = document.createElement('span');
   el.className = `ghost-chip ghost-chip--${state}`;
-  el.textContent = '👻';
+  el.innerHTML = window.Gestures2D?.ghostSvg() || '👻';
   el.setAttribute('role', 'img');
   el.setAttribute('aria-label', { awake: 'Fantasma: puede volver', asleep: 'Fantasma dormido', idle: 'Fantasma' }[state]);
   return el;
@@ -4315,7 +4411,8 @@ function _efBuildPopup() {
   // Gestos: sobre un rival, los que van dirigidos; sobre mí, los de toda la mesa.
   const gestures = document.createElement('div');
   gestures.className = 'ef-gestures';
-  for (const [kind, icon, label] of [['stare', '👀', 'Mirar fijo'], ['scare', '👻', 'Asustar'], ['knock', '✊', 'Golpear la mesa'], ['rattle', '🎲', 'Agitar mi cacho']]) {
+  for (const [kind, icon, label] of [['stare', '👀', 'Mirar fijo'], ['toast', '🍺', 'Brindar'], ['five', '✋', 'Chocar los cinco'], ['scare', '👻', 'Asustar'],
+    ['knock', '✊', 'Golpear la mesa'], ['rattle', '🎲', 'Agitar mi cacho'], ['luck', '🍀', 'Pedir suerte']]) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'ef-gesture';
@@ -4324,7 +4421,7 @@ function _efBuildPopup() {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const aimed = kind === 'stare' || kind === 'scare';
+      const aimed = kind in REPLY_GESTURES || kind === 'scare';
       sendGesture(kind, aimed ? _efPid : null);
       _efHide();
     });
@@ -4387,7 +4484,7 @@ function _efRefreshPopupLocks() {
   if (audioSep) audioSep.style.display = isSelf ? '' : 'none';
   if (audios)   audios.style.display   = isSelf ? '' : 'none';
   const alive = (S.players[S.playerId]?.dice_count ?? 0) > 0;
-  const allowed = { stare: !isSelf, scare: !isSelf && !alive, knock: isSelf, rattle: isSelf && alive };
+  const allowed = { stare: !isSelf, toast: !isSelf, five: !isSelf, scare: !isSelf && !alive, knock: isSelf, rattle: isSelf && alive, luck: isSelf && alive };
   const canGesture = !S.isSpectator && !!S.rules?.allow_throwable_emojis;
   _efPopup.querySelectorAll('.ef-gesture').forEach((b) => { b.style.display = canGesture && allowed[b.dataset.kind] ? '' : 'none'; });
   const kick = _efPopup.querySelector('.ef-kick');
@@ -4440,6 +4537,9 @@ function maybeInitEmojiHover() {
       if (_efPid) _efHide();
       return;
     }
+
+    // El botón para responder un gesto va sobre mi tarjeta: tocarlo no abre este menú.
+    if (e.target.closest?.('#gesture-reply')) return;
 
     const x = e.clientX, y = e.clientY;
 
@@ -5318,6 +5418,7 @@ function renderOtherPlayers() {
   }
 
   positionPlayers();
+  container.querySelectorAll('.player-card').forEach((card) => noteGhost(card.dataset.pid, card));
   renderDieDeltas();
   syncTable3D();
 }
@@ -5388,6 +5489,7 @@ function renderMyDice(animate = false) {
   row.appendChild(wrap);
   const myGhost = !S.isSpectator && !(revealed || S.myDice).length && !S.myDiceHidden && ghostStateOf(S.playerId);
   if (myGhost) row.appendChild(makeGhostChip(myGhost));
+  noteGhost(S.playerId, document.getElementById('self-card'));
   if (animate && !inReveal) animateRoll(row);
   syncTable3D({ rollMine: animate && !inReveal });
 
@@ -6101,6 +6203,7 @@ function updateEliminatedGhostUI() {
     ghostBtns.style.display = (ghostEnabled && S.ghostCooldown === 0 && diceOk) ? 'flex' : 'none';
   }
   const icon = document.getElementById('elim-ghost');
+  if (icon && !icon.firstElementChild) icon.innerHTML = window.Gestures2D?.ghostSvg() || '👻';
   if (icon) icon.className = `elim-icon ghost-chip ghost-chip--${ghostStateOf(S.playerId) || 'idle'}`;
 }
 
@@ -6975,7 +7078,7 @@ if (window.Table3D) {
     document.querySelector('.game-table')?.classList.toggle('table-3d', active);
     document.body.classList.toggle('table-3d-on', active);
     updateTable3DButton();
-    if (active) window.Table3D.warmEmojis([...THROWABLE_EMOJIS.map(e => e.emoji), '✊']);
+    if (active) window.Table3D.warmEmojis([...THROWABLE_EMOJIS.map(e => e.emoji), '✊', '✋', '🍺', '🍀', '✨']);
     if (S.phase === 'playing' || S.phase === 'reveal') {
       positionPlayers();
       syncTable3D();

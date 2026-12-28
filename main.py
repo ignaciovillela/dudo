@@ -262,6 +262,10 @@ def _build_index_with_dynamic_meta(request: Request, room_id: str | None = None)
         f'src="/static/app.js?v={STATIC_VERSION}',
     )
     html = html.replace(
+        'src="/static/gestures.js',
+        f'src="/static/gestures.js?v={STATIC_VERSION}',
+    )
+    html = html.replace(
         'src="/static/table3d.js',
         f'src="/static/table3d.js?v={STATIC_VERSION}',
     )

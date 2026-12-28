@@ -38,7 +38,7 @@ jobs:
 
       - name: Frontend syntax
         run: |
-          for f in static/app.js static/tutorial.js static/table3d.js; do
+          for f in static/app.js static/tutorial.js static/table3d.js static/gestures.js; do
             node -e "new Function(require('fs').readFileSync('$f','utf8'))" || exit 1
           done
 

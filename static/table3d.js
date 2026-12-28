@@ -1677,14 +1677,18 @@
     }
 
     // Dos ojos caen al lado de alguien y se quedan mirándolo.
-    stare(from, to, { avoid = [], onHit } = {}) {
+    // En un duelo cada par de ojos va junto a su dueño mirando al rival, y quien pierde pestañea.
+    stare(from, to, { avoid = [], onHit, duel = false, loses = false } = {}) {
       const T = this.T, L = this.layout;
       const target = to === null ? this.me : this.seats.get(to);
       const source = from === null ? this.me : this.seats.get(from);
       const fx = this.fxFailed || reduceMotion || !L || !target ? null : this._emojiLayer();
       if (!fx) return false;
+      if (duel && !source) return false;
       const at = target.group.position, size = L.die * (isCompact() ? 1.5 : 1.6);
-      const spot = this._landingSpot(at, to === null ? L.die : target.dieSize, size * 1.25, avoid);
+      const near = duel ? source : target;
+      const spot = this._landingSpot(near.group.position, near === this.me ? L.die : near.dieSize, size * 1.4, avoid);
+      const rest = this._above(spot, size * 0.4);
       const start = (source ? source.group.position : new T.Vector3(0, 0, L.cz + L.rz)).clone().setY(L.die * 1.5);
       const { ball, ink, glint } = this._ghostParts();
       this.lidGeo ||= new T.LatheGeometry(Array.from({ length: 9 }, (_, i) =>
@@ -1692,6 +1696,7 @@
       this.eyeMats ||= {
         white: new T.MeshPhongMaterial({ color: 0xffffff, shininess: 90, specular: 0x555555 }),
         iris: new T.MeshPhongMaterial({ color: 0x2f7fd6, shininess: 60, specular: 0x222222 }),
+        iris2: new T.MeshPhongMaterial({ color: 0xc2703a, shininess: 60, specular: 0x222222 }),
         lid: new T.MeshPhongMaterial({ color: 0xd99a6c, shininess: 20, specular: 0x111111, side: T.DoubleSide }),
       };
       const pair = new T.Group();
@@ -1705,7 +1710,7 @@
           return m;
         };
         put(this.eyeMats.white, 0, [0.27, 0.31, 0.27], eye);
-        put(this.eyeMats.iris, 0.2, [0.15, 0.17, 0.1], look);
+        put(loses ? this.eyeMats.iris2 : this.eyeMats.iris, 0.2, [0.15, 0.17, 0.1], look);
         put(ink, 0.255, [0.085, 0.1, 0.062], look);
         put(glint, 0.3, [0.03, 0.035, 0.03], look, 0.035, 0.05);
         // Media esfera que gira sobre el ojo: mirando atrás está abierto, al frente cerrado.
@@ -1723,11 +1728,11 @@
       fx.scene.add(pair);
       fx.live++;
       fx.canvas.hidden = false;
-      const total = 2700, FLY = 480;
+      const total = duel ? 3700 : 2700, FLY = 480;
       let landed = false;
       this._tween(total, 0, (p) => {
         const ms = p * total, t = Math.min(1, ms / FLY), stay = ms - FLY;
-        pair.position.copy(start).lerp(new T.Vector3(spot.x, size * 0.4, spot.z), easeInOutQuad(t));
+        pair.position.copy(start).lerp(rest, easeInOutQuad(t));
         pair.position.y += L.die * 9 * t * (1 - t) * 0.6 + (stay > 0 ? Math.abs(Math.sin(Math.min(1, stay / 260) * Math.PI)) * size * 0.18 : 0);
         pair.quaternion.copy(this.camera.quaternion);
         if (t >= 1 && !landed) { landed = true; onHit?.(); }
@@ -1735,12 +1740,16 @@
         pair.scale.setScalar(size * Math.max(0.001, Math.min(1, 0.3 + t) * out));
         // Mira al frente, pestañea y recién ahí clava la vista.
         const lock = easeInOutQuad(Math.max(0, Math.min(1, (stay - 420) / 180)));
-        const blink = Math.max(0, 1 - Math.abs(stay - 400) / 110, 1 - Math.abs(stay - 1500) / 90);
-        const squint = lock * 0.3;
+        const blink = Math.max(0, 1 - Math.abs(stay - 400) / 110, duel ? 0 : 1 - Math.abs(stay - 1500) / 90);
+        const strain = duel ? Math.max(0, Math.min(1, (stay - 700) / 1500)) : 0, lost = loses && stay > 2250;
+        const squint = lost ? 0.55 + 0.45 * Math.abs(Math.cos((stay - 2250) / 85)) : lock * (duel ? 0.18 + strain * 0.12 * (1 + Math.sin(ms / 45)) : 0.3);
+        if (strain && !lost) pair.position.x += Math.sin(ms / 19) * strain * size * 0.025;
+        if (duel && !loses && stay > 2250) pair.scale.multiplyScalar(1.15);
         for (const e of eyes) {
           e.look.rotation.set(gy * 0.72 * lock, gx * 0.72 * lock, 0);
           const shut = Math.max(blink, squint);
           e.lid.visible = shut > 0.02;
+          e.look.visible = shut < 0.85; // el brillo asomaba por el párpado
           e.lid.rotation.x = (shut - 0.5) * Math.PI;
         }
       }, () => {
@@ -2143,6 +2152,122 @@
       return best || { x: at.x, z: at.z };
     }
 
+    // Lo que se levanta de la mesa se ve más afuera: acercarlo al centro lo mantiene en pantalla.
+    _above(spot, y) {
+      const { x, y: top, z } = this.camera.position, k = y / top;
+      return new this.T.Vector3(spot.x + (x - spot.x) * k, y, spot.z + (z - spot.z) * k);
+    }
+
+    // Ofrece algo (un brindis, la mano) junto a alguien y lo deja un rato esperando respuesta.
+    offer(key, emoji, from, to, { avoid = [], onHit } = {}) {
+      const T = this.T, L = this.layout;
+      const target = to === null ? this.me : this.seats.get(to), source = from === null ? this.me : this.seats.get(from);
+      const fx = this.fxFailed || reduceMotion || !L || !target ? null : this._emojiLayer();
+      if (!fx) return false;
+      const size = L.die * 1.5, at = target.group.position;
+      const spot = this._landingSpot(at, to === null ? L.die : target.dieSize, size * 1.2, avoid);
+      const start = (source ? source.group.position : new T.Vector3(0, 0, L.cz + L.rz)).clone().setY(L.die * 1.5);
+      const end = this._above(spot, size * 0.45);
+      const mesh = this._emojiMesh(emoji), turn = new T.Quaternion(), up = new T.Vector3(0, 1, 0), front = new T.Vector3(0, 0, 1);
+      const mine = { gone: false };
+      this.offers ||= new Map();
+      const old = this.offers.get(key);
+      if (old) old.gone = true;
+      this.offers.set(key, mine);
+      fx.scene.add(mesh);
+      fx.live++;
+      fx.canvas.hidden = false;
+      const side = start.x > spot.x ? 0 : Math.PI, total = 4200;
+      let landed = false;
+      this._tween(total, 0, (p) => {
+        const ms = p * total, go = easeInOutQuad(Math.min(1, ms / 480)), wait = Math.max(0, ms - 480);
+        if (wait && !landed) { landed = true; onHit?.(); }
+        mesh.visible = !mine.gone;
+        // Se cansa de esperar y baja.
+        const tired = easeInOutQuad(Math.max(0, Math.min(1, (ms - 3400) / 600)));
+        mesh.position.copy(start).lerp(end, go);
+        mesh.position.y += L.die * 9 * go * (1 - go) * 0.6 + Math.abs(Math.sin(wait / 260)) * size * 0.1 * (1 - tired);
+        mesh.quaternion.copy(this.camera.quaternion)
+          .multiply(turn.setFromAxisAngle(up, side + Math.sin(wait / 300) * 0.4))
+          .multiply(turn.setFromAxisAngle(front, Math.sin(wait / 140) * 0.16 * (1 - tired) - tired * 1.1));
+        mesh.scale.setScalar(size * Math.max(0.001, Math.min(1, 0.3 + go) * Math.min(1, (total - ms) / 240)));
+      }, () => {
+        fx.scene.remove(mesh);
+        fx.live--;
+        if (this.offers.get(key) === mine) this.offers.delete(key);
+      }, 'fx');
+      return true;
+    }
+
+    // La respuesta: dos iguales se encuentran junto a quien ofreció.
+    meet(key, emoji, from, to, { avoid = [], onHit } = {}) {
+      const T = this.T, L = this.layout;
+      const waiting = this.offers?.get(key);
+      if (waiting) waiting.gone = true;
+      const seats = [from, to].map((pid) => (pid === null ? this.me : this.seats.get(pid)));
+      const fx = this.fxFailed || reduceMotion || !L || !seats[0] || !seats[1] ? null : this._emojiLayer();
+      if (!fx) return false;
+      const size = L.die * (isCompact() ? 1.15 : 1.5);
+      const spot = this._landingSpot(seats[1].group.position, to === null ? L.die : seats[1].dieSize, size * 2.15, avoid);
+      const mid = this._above(spot, size * 0.6);
+      const pair = seats.map((s) => ({ start: s.group.position.clone().setY(L.die * 1.5), mesh: this._emojiMesh(emoji) }))
+        .sort((a, b) => a.start.x - b.start.x);
+      for (const p of pair) fx.scene.add(p.mesh);
+      fx.live++;
+      fx.canvas.hidden = false;
+      const turn = new T.Quaternion(), up = new T.Vector3(0, 1, 0), front = new T.Vector3(0, 0, 1), end = new T.Vector3();
+      const total = 1750, HIT = 680;
+      let hit = false;
+      this._tween(total, 0, (p) => {
+        const ms = p * total, go = easeInOutQuad(Math.min(1, ms / 450)), back = easeInOutQuad(Math.max(0, Math.min(1, (ms - 1300) / 450)));
+        const slam = Math.max(0, Math.min(1, (ms - 570) / 110)) ** 2, away = ms > HIT ? Math.sin(Math.min(1, (ms - HIT) / 260) * Math.PI) * 0.3 : 0;
+        if (ms >= HIT && !hit) {
+          hit = true;
+          this._burst('✨', mid, size);
+          onHit?.();
+        }
+        pair.forEach(({ start, mesh }, i) => {
+          const side = i ? 1 : -1;
+          end.copy(mid);
+          end.x += side * size * (0.95 - 0.53 * slam + away);
+          mesh.position.copy(start).lerp(end, go * (1 - back));
+          mesh.position.y += L.die * 9 * go * (1 - go) * 0.6;
+          mesh.quaternion.copy(this.camera.quaternion)
+            .multiply(turn.setFromAxisAngle(up, (i ? 0 : Math.PI) - side * (1 - go) * 2.5))
+            .multiply(turn.setFromAxisAngle(front, 0.42 * slam - 0.24 * go - away * 0.7));
+          mesh.scale.setScalar(size * Math.max(0.001, (0.3 + 0.7 * go) * (1 - back)));
+        });
+      }, () => {
+        for (const p of pair) fx.scene.remove(p.mesh);
+        fx.live--;
+      }, 'fx');
+      return true;
+    }
+
+    // Tréboles que suben girando alrededor de su cacho (o de mis dados).
+    luck(pid) {
+      const T = this.T, L = this.layout, seat = pid === null ? this.me : this.seats.get(pid);
+      const fx = this.fxFailed || reduceMotion || !L || !seat ? null : this._emojiLayer();
+      if (!fx) return false;
+      const { x, z } = seat.group.position, die = pid === null ? L.die : seat.dieSize, n = 7;
+      const wide = die * (pid === null ? 2.5 : 1.7), deep = die * (pid === null ? 1.65 : 1.4);
+      const bits = Array.from({ length: n }, (_, i) => this._emojiMesh(i % 3 === 2 ? '✨' : '🍀', true));
+      const turn = new T.Quaternion(), up = new T.Vector3(0, 1, 0);
+      fx.scene.add(...bits);
+      fx.live++;
+      fx.canvas.hidden = false;
+      this._tween(1900, 0, (t) => bits.forEach((m, i) => {
+        const k = Math.max(0, Math.min(1, t * 1.25 - i * 0.03)), a = i / n * Math.PI * 2 + easeInOutQuad(k) * Math.PI * 2.4;
+        m.position.set(x + Math.cos(a) * wide, die * (0.2 + 0.6 * k), z + Math.sin(a) * deep);
+        m.quaternion.copy(this.camera.quaternion).multiply(turn.setFromAxisAngle(up, k * 9 + i));
+        m.scale.setScalar(Math.max(0.001, L.die * 0.62 * Math.min(1, Math.sin(k * Math.PI) * 1.8)));
+      }), () => {
+        fx.scene.remove(...bits);
+        fx.live--;
+      }, 'fx');
+      return true;
+    }
+
     // `from` y `to`: id del jugador, null para mí, undefined para quien no está en la mesa.
     throwEmoji(from, to, emoji, { avoid = [], onHit } = {}) {
       const T = this.T, L = this.layout;
@@ -2406,7 +2531,10 @@
     celebrate(pid) { if (this.isActive()) this._scene.celebrate(pid); },
 
     // Gestos y fantasmas. Devuelven false si no se pueden ver aquí (se usa la versión 2D).
-    ghostScare(from, to, opts) { return this.isActive() && this._scene.ghostScare(from, to, opts); },
+    scare(from, to, opts) { return this.isActive() && this._scene.ghostScare(from, to, opts); },
+    offer(key, emoji, from, to, opts) { return this.isActive() && this._scene.offer(key, emoji, from, to, opts); },
+    meet(key, emoji, from, to, opts) { return this.isActive() && this._scene.meet(key, emoji, from, to, opts); },
+    luck(pid) { return this.isActive() && this._scene.luck(pid); },
     ghostFail() { if (this.isActive()) this._scene.ghostFail(); },
     knock(pid, opts) { return this.isActive() && this._scene.knock(pid, opts); },
     rattle(pid) { return this.isActive() && this._scene.rattle(pid); },
