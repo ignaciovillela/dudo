@@ -154,3 +154,14 @@ def test_seen_outside_a_result_does_nothing(manager):  # noqa: F811
     game, _ = seat(manager, {"a": [2, 3], "b": [4, 5]}, current="a")
     run(manager.handle_message("test", "a", {"type": "reveal_seen"}))
     assert game.phase == "playing" and game.round_number == 0
+
+
+def test_turn_tells_what_each_one_last_did(manager):  # noqa: F811
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5], "c": [1, 1]}, current="a")
+    order = list(game.player_order)
+    run(manager.handle_message("test", "a", {"type": "bid", "quantity": 1, "face": 4}))
+    nxt = game.current_player_id()
+    run(manager.handle_message("test", nxt, {"type": "paso"}))
+    moves = ws["a"].of_type("turn")[-1]["last_moves"]
+    assert moves == {"a": {"quantity": 1, "face": 4}, nxt: None}
+    assert set(moves) < set(order)

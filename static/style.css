@@ -5053,3 +5053,39 @@ input.input-error {
 }
 
 .game-table .player-card .qc-bubble.below { bottom: auto; top: calc(100% + 6px); }
+
+/* ── 0.10.0 ── */
+.lp-status > span { min-width: 0; }
+/* Con la sala abierta importa la sala, no la presentación. */
+@media (min-width: 1000px) {
+  .lobby-layout:has(#lobby-room[style*="flex"]) { grid-template-columns: minmax(0, 1fr) minmax(480px, 40%); }
+}
+.lp-room-info { min-width: 0; }
+.qr-box { text-align: center; }
+.qr-canvas { display: block; width: min(300px, 100%, 52dvh); height: auto; margin: 0 auto; border-radius: 12px; }
+.qr-box p { margin: 0; }
+.qr-box strong { color: var(--gold); letter-spacing: 0.06em; }
+
+.last-move {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid rgba(232,184,109,0.5);
+  border-radius: 999px;
+  background: #0b1a11;
+  color: var(--gold);
+  font: 700 0.72rem/1 'Inter', sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.game-table.table-3d .last-move { display: none; }
+.go-rematch-hint { padding-bottom: 14px; }
+.last-move .die { width: 14px; height: 14px; min-width: 0; padding: 1.5px; gap: 0; border-radius: 3px; }
+/* En 2D angosto la flecha caía sobre la jugada de la carta de arriba; el turno ya lo marca el borde. */
+@media (max-width: 768px) { .game-table:not(.table-3d) .active-turn-arrow { display: none; } }

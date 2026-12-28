@@ -249,6 +249,7 @@ const S = {
   playerId:       null,
   playerName:     '',
   playerAvatar:   '🎲',
+  lastMoves:      {},     // pid → {quantity, face} en esta ronda, o null si pasó
   anonId:         null,
   roomId:         '',
   hostId:         null,
@@ -2393,6 +2394,8 @@ function onGameStarted(msg) {
   S.bestStreaks = {};
   S.currentPid = null;
   S.fastForward = false;
+  S.lastMoves = {};
+  document.getElementById('toast').classList.remove('show'); // los avisos de la sala ya no vienen al caso
   resetBidInputs();
   showScreen('game');
   applySpectatorMode();
@@ -2455,6 +2458,7 @@ function onTurn(msg) {
   S.roundFirstPlayer = msg.round_first_player ?? '';
   S.hasFirstAction   = msg.has_first_action ?? false;
   S.obligado         = msg.obligado || null;
+  S.lastMoves        = msg.last_moves || {};
   S.phase            = 'playing';
   closeObligadoModal();
 
@@ -4917,6 +4921,21 @@ function renderLobbyPlayers() {
   renderLobbySpectatorControls();
 }
 
+// Lo último que dijo cada rival en la ronda, para no tener que recordarlo.
+function buildLastMove(move) {
+  const el = document.createElement('div');
+  el.className = 'last-move';
+  if (!move) {
+    el.textContent = 'Pasó';
+    return el;
+  }
+  const qty = document.createElement('span');
+  qty.textContent = move.quantity;
+  el.append(qty, makeDie(move.face, { size: 'xs' }));
+  el.title = `Apostó ${move.quantity} ${faceName(move.face, move.quantity !== 1)}`;
+  return el;
+}
+
 function renderOtherPlayers() {
   const container = document.getElementById('other-players');
   // Las cartas se rehacen en cada turno: conservar los globos de chat que siguen vigentes.
@@ -5027,6 +5046,8 @@ function renderOtherPlayers() {
     card.appendChild(headerEl);
     if (offlineEl) card.appendChild(offlineEl);
     card.appendChild(diceRow);
+    // En 3D su última jugada va grabada en el cacho.
+    if (S.phase === 'playing' && pid in S.lastMoves) card.appendChild(buildLastMove(S.lastMoves[pid]));
     const ghostEnabled = !!(S.rules?.allow_ghost_gavilan && S.rules?.allow_gavilan);
     if (ghostEnabled && p.dice_count <= 0 && p.ghost_cooldown !== undefined) {
       const ghostBadge = document.createElement('div');
@@ -5328,6 +5349,7 @@ function hideControls() {
   document.getElementById('btn-paso').disabled  = true;
   document.getElementById('btn-dudo').disabled  = true;
   document.getElementById('btn-calzo').disabled = true;
+  document.querySelectorAll('.qty-cell, .face-btn').forEach(b => { b.disabled = true; });
   const ghostDudo = document.getElementById('ghost-btn-dudo');
   const ghostCalzo = document.getElementById('ghost-btn-calzo');
   if (ghostDudo) ghostDudo.disabled = true;
@@ -6082,7 +6104,8 @@ function updateStartButton() {
   const status = document.getElementById('lobby-status');
   if (status) {
     status.className = `lp-status lp-status--${tone}`;
-    status.innerHTML = html;
+    // El ícono a la izquierda y la frase entera en su propia caja: si no, cada trozo es una columna.
+    status.innerHTML = html.replace(/^(<i .*?<\/i>) (.*)$/s, '$1<span>$2</span>');
   }
 }
 
@@ -6273,6 +6296,32 @@ function copyRoomCode() {
     .then(() => { showToast('Enlace de invitación copiado'); doCheck(); })
     .catch(() => showToast(shareUrl));
 }
+
+// Para quien está al lado: apunta la cámara y entra, sin escribir el código.
+async function openQrModal() {
+  playSfx('click');
+  const modal = document.getElementById('qr-modal');
+  try {
+    if (!window.DudoQR) {
+      await new Promise((resolve, reject) => {
+        const el = document.createElement('script');
+        const version = document.querySelector('script[src*="/static/app.js"]')?.src.split('?')[1];
+        el.src = `/static/qr.js${version ? `?${version}` : ''}`;
+        el.onload = resolve;
+        el.onerror = reject;
+        document.head.append(el);
+      });
+    }
+    window.DudoQR.draw(document.getElementById('qr-canvas'), roomShareUrl());
+  } catch {
+    showToast('No se pudo crear el QR. Usa el enlace o el código', true);
+    return;
+  }
+  document.getElementById('qr-room').textContent = S.roomId;
+  modal.style.display = 'flex';
+  modal.querySelector('button').focus();
+}
+function closeQrModal() { document.getElementById('qr-modal').style.display = 'none'; }
 
 function shareRoom() {
   playSfx('click');
@@ -6539,6 +6588,7 @@ function placeCardsOnOval(cards, W, H, place, clear, extraH) {
   const topMost = W < 350 ? clear : 6; // en los más angostos no cabe entre los botones
   const badge = 24; // el aviso de la jugada sale sobre el nombre
   if (S.isSpectator || !OVAL_SEATS[n]) {
+    const upper = clear + (window.innerWidth < 769 ? badge : 0);
     // Sin dados propios abajo: mitad arriba y mitad abajo, con los del medio más afuera.
     const up = Math.ceil(n / 2);
     const floor = window.innerHeight <= 500 ? 48 : 12; // en horizontal, los botones van abajo
@@ -6548,7 +6598,7 @@ function placeCardsOnOval(cards, W, H, place, clear, extraH) {
       const k = inTop ? i : n - 1 - i;
       const middle = count % 2 === 1 && k === (count - 1) / 2;
       const x = W * (k + 0.5) / count;
-      if (inTop) place(card, x, (middle ? topMost : clear) + cardH / 2);
+      if (inTop) place(card, x, (middle ? topMost : upper) + cardH / 2);
       else place(card, x, middle ? H - 6 - cardH / 2 : Math.min(H - floor - cardH / 2, H * 0.78));
     });
     return;
@@ -6642,6 +6692,7 @@ function syncTable3D(opts) {
       diceCount: p.dice_count || 0,
       lost: Math.max(0, initialDice() - (p.dice_count || 0)),
       zone: card._zone || null,
+      move: S.phase === 'playing' ? S.lastMoves[pid] : undefined,
       cardBox: S.obligado ? card.getBoundingClientRect() : null,
       // Reveal: todos los dados. Obligado en póker indio: los ajenos que ves.
       revealed: S.phase === 'reveal' ? (S.revealDice[pid] || null) : (S.obligadoDice[pid] || null),
@@ -6662,6 +6713,7 @@ function syncTable3D(opts) {
     acesWild: !S.obligado,
     bidBox: table.querySelector('.bid-area')?.getBoundingClientRect() || null,
     turn: S.phase === 'playing' ? S.currentPid : null,
+    bidder: S.activePaso?.player_id || S.currentBid?.player_id || null,
     label: S.obligado?.mode ? (OBLIGADO_MODE_NAMES[S.obligado.mode] || '') : '',
     seats,
     avoid: tableObstacles(table),
@@ -6809,6 +6861,7 @@ const MODAL_CLOSERS = {
   'paso-dicecount-modal': () => cancelPasoDiceCount(),
   'achievements-modal': () => closeAchievementsModal(),
   'stats-modal': () => closeStatsModal(),
+  'qr-modal': () => closeQrModal(),
 };
 
 function closeTopModal(e) {

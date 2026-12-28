@@ -161,6 +161,29 @@
     return c;
   }
 
+  // Chapa con la última apuesta de un rival, para el frente de su cacho.
+  const TAG_W = 256, TAG_H = 128;
+  function paintTag(ctx, move, current) {
+    ctx.clearRect(0, 0, TAG_W, TAG_H);
+    ctx.fillStyle = current ? '#2a1507' : 'rgba(30,15,6,0.88)';
+    ctx.strokeStyle = current ? '#ffd58a' : 'rgba(232,184,109,0.45)';
+    ctx.lineWidth = current ? 9 : 5;
+    roundRect(ctx, 6, 6, TAG_W - 12, TAG_H - 12, 30);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = current ? '#ffe3ad' : '#e0c79c';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (!move) {
+      ctx.font = '700 62px Inter, sans-serif';
+      ctx.fillText('PASÓ', TAG_W / 2, TAG_H / 2 + 4);
+      return;
+    }
+    ctx.font = '800 92px Inter, sans-serif';
+    ctx.fillText(move.quantity, 76, TAG_H / 2 + 6, 104);
+    ctx.drawImage(paintDieFace(move.face, false), 142, 20, 88, 88);
+  }
+
   function paintLeather() {
     const W = 256, H = 128;
     const c = document.createElement('canvas');
@@ -592,6 +615,50 @@
       return { group, cupPivot, cup, shadow, diceGroup, lostGroup, dice: [], lost: [], lifted: false, diceKey: '', liftT: 0 };
     }
 
+    // La última apuesta de cada rival, de frente a la cámara sobre su propio cacho: no ocupa mesa.
+    _setTag(s, move, current) {
+      const key = move === undefined ? '' : `${move ? `${move.quantity}x${move.face}` : 'paso'}${current ? '*' : ''}`;
+      const T = this.T;
+      if (key && !s.tag) {
+        const canvas = document.createElement('canvas');
+        canvas.width = TAG_W; canvas.height = TAG_H;
+        const map = new T.CanvasTexture(canvas);
+        map.colorSpace = T.SRGBColorSpace;
+        s.tag = new T.Mesh(new T.PlaneGeometry(2, 1),
+          new T.MeshBasicMaterial({ map, transparent: true, depthTest: false, depthWrite: false }));
+        s.tag.renderOrder = 5;
+        s.group.add(s.tag);
+      }
+      if (!s.tag) return;
+      const isNew = key && key.replace('*', '') !== (s.tagKey || '').replace('*', '');
+      if (key && key !== s.tagKey) {
+        paintTag(s.tag.material.map.image.getContext('2d'), move, current);
+        s.tag.material.map.needsUpdate = true;
+      }
+      s.tagKey = key;
+      this._placeTag(s);
+      if (isNew && !reduceMotion) {
+        const id = s.tagAnim = (s.tagAnim || 0) + 1;
+        this._tween(320, 0, (t) => { if (s.tagAnim === id) { s.tagPop = 1 + 0.45 * (1 - easeOutCubic(t)); this._placeTag(s); } });
+      }
+    }
+
+    _placeTag(s) {
+      if (!s.tag) return;
+      const size = s.dieSize * 1.15;
+      s.tag.visible = !!s.tagKey && s.hasCup && !s.lifted && s.liftT < 0.05;
+      s.tag.quaternion.copy(this.camera.quaternion);
+      s.tag.position.set(0, size * 0.62, size * 0.8);
+      s.tag.scale.setScalar(size * 0.92 * (s.tagPop || 1));
+    }
+
+    _dropTag(s) {
+      if (!s.tag) return;
+      s.tag.material.map.dispose();
+      s.tag.material.dispose();
+      s.tag.geometry.dispose();
+    }
+
     // ── Dados perdidos de cada rival ──
     // Van juntos, pegados al cacho por el lado que mira al centro de la mesa (en diagonal desde las
     // esquinas), para que se vea de quién son. Si ahí taparían algo, se prueba otro ángulo cercano.
@@ -1019,10 +1086,12 @@
           this._shakeCup(s, idx * 50 + (s.liftT > 0.01 ? CUP_DOWN_MS : 0));
         }
         s.diceGroup.visible = s.liftT > 0.01;
+        this._setTag(s, seat.move, seat.pid === snap.bidder);
       });
       for (const [pid, s] of this.seats) {
         if (!alive.has(pid)) {
           this.scene.remove(s.group);
+          this._dropTag(s);
           this.seats.delete(pid);
         }
       }
@@ -1186,6 +1255,7 @@
       s.shadow.position.set(0, 0.003, 0);
       s.shadow.scale.setScalar(size * 2.6 * Math.max(0.001, 1 - t));
       s.diceGroup.visible = t > 0.01;
+      this._placeTag(s);
       this._placeLost(s);
     }
 
