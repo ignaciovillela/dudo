@@ -130,6 +130,40 @@ function diceScreenPoint(pid, recovered = false) {
   return visibleCenter(card?.querySelector(isMe ? '#my-dice-row' : '.player-card-dice')) || visibleCenter(card);
 }
 
+// Quién perdió o recuperó un dado: el dado se mueve y su nombre queda marcado hasta la próxima ronda.
+function showDieDelta(pid, delta) {
+  const in3D = !!window.Table3D?.movesDice();
+  const round = S.roundNum;
+  setTimeout(() => {
+    if (S.phase !== 'reveal' || S.roundNum !== round) return;
+    // En 3D el dado que se mueve es el de la mesa.
+    if (!in3D) animateDieCup(pid, delta < 0 ? 'exit' : 'enter');
+    S.dieDelta[pid] = delta;
+    renderDieDeltas(pid);
+  }, in3D ? 900 : delta < 0 ? 400 : 750);
+}
+
+// `fresh`: el que acaba de cambiar, para que solo ese aparezca con animación.
+function renderDieDeltas(fresh = null) {
+  document.querySelectorAll('.die-delta').forEach(el => el.remove());
+  document.querySelectorAll('.lost-die, .gained-die').forEach(el => el.classList.remove('lost-die', 'gained-die'));
+  if (S.phase !== 'reveal') return;
+  for (const [pid, delta] of Object.entries(S.dieDelta)) {
+    const card = pid === S.playerId ? document.getElementById('self-card')
+      : document.querySelector(`.player-card[data-pid="${CSS.escape(pid)}"]`);
+    if (!card) continue;
+    card.classList.add(delta < 0 ? 'lost-die' : 'gained-die');
+    const tag = document.createElement('span');
+    tag.className = `die-delta${pid === fresh ? ' is-fresh' : ''}`;
+    tag.textContent = delta < 0 ? '−1' : '+1';
+    tag.setAttribute('aria-label', delta < 0 ? 'Perdió un dado' : 'Recuperó un dado');
+    card.appendChild(tag);
+    // Va por fuera del nombre; si ahí se sale de la mesa, por el otro lado.
+    const table = document.querySelector('.game-table')?.getBoundingClientRect();
+    if (table && card.getBoundingClientRect().right + 26 > table.right) tag.classList.add('at-left');
+  }
+}
+
 /**
  * Anima un dado saliendo (exit) o entrando (enter) desde/hacia el punto de los dados del jugador,
  * viajando hacia/desde el centro de la mesa.
@@ -244,6 +278,7 @@ const S = {
   roundFirstPlayer:    '',
   hasFirstAction:      false,
   lastLossPlayerId:    null,
+  dieDelta:            {},   // pid → −1 o +1 en el resultado que se está mostrando
   pendingStats: {
     dudoOk: 0,
     dudoFail: 0,
@@ -2544,6 +2579,7 @@ function onReveal(msg) {
   S._lastDudoAt = 0;
   if (_challengeCooldownTimer) { clearTimeout(_challengeCooldownTimer); _challengeCooldownTimer = null; }
   S.lastLossPlayerId = msg.loser_id || null;
+  S.dieDelta = {};
   if (msg.action === 'dudo' || msg.action === 'calzo') {
     S.lastActionPlayerId = msg.challenger_id || null;
     S.lastActionType = msg.action;
@@ -2601,7 +2637,7 @@ function onReveal(msg) {
   renderMyActionBadge();
   showReveal(msg);
   // Animar dado saliendo del cacho (pérdida)
-  if (msg.loser_id) setTimeout(() => animateDieCup(msg.loser_id, 'exit'), 400);
+  if (msg.loser_id) showDieDelta(msg.loser_id, -1);
   if (msg.loser_id && S.players[msg.loser_id]) {
     S.players[msg.loser_id].dice_count = Math.max(0, (S.players[msg.loser_id].dice_count || 0) - 1);
     renderOtherPlayers();
@@ -2615,7 +2651,7 @@ function onReveal(msg) {
         renderMyDice();
       }
     }
-    setTimeout(() => animateDieCup(msg.challenger_id, 'enter'), 750);
+    showDieDelta(msg.challenger_id, 1);
   }
 
   // Animaciones de racha: ahora que todos los renders terminaron, el badge está en su estado final
@@ -2881,6 +2917,7 @@ function onNewRecords(msg) {
 function onGameOver(msg) {
   stopTurnCountdown();
   S.phase = 'game_over';
+  document.getElementById('toast').classList.remove('show'); // un aviso de la ronda ya no viene al caso
   // Se reinicia ahora y no al cerrar el overlay: mientras tanto otros pueden aceptar la revancha.
   for (const p of Object.values(S.players)) if (!p.is_bot) p.ready = false;
   renderMoments(msg);
@@ -3501,12 +3538,16 @@ function onQuickChat(msg) {
 
 // Las cartas laterales quedan pegadas al borde: correr el globo para que no se corte.
 function keepBubbleOnScreen(bubble) {
-  bubble.style.marginLeft = '';
-  const half = bubble.offsetWidth / 2; // offsetWidth no depende de la animación de entrada
-  const card = bubble.parentElement.getBoundingClientRect();
-  const x = card.left + card.width / 2;
-  const shift = Math.max(0, 8 - (x - half)) - Math.max(0, x + half - (window.innerWidth - 8));
+  bubble.style.marginLeft = bubble.style.marginBottom = '';
+  // offset* no dependen de la animación de entrada.
+  const card = bubble.parentElement;
+  const box = card.getBoundingClientRect();
+  const width = bubble.offsetWidth;
+  const left = box.left + bubble.offsetLeft - (card.classList.contains('seat-top') ? 0 : width / 2);
+  const shift = Math.max(0, 8 - left) - Math.max(0, left + width - (window.innerWidth - 8));
   if (shift) bubble.style.marginLeft = `${shift}px`;
+  const top = box.top + bubble.offsetTop;
+  if (top < 4) bubble.style.marginBottom = `${top - 4}px`;
 }
 
 function _showQuickChatBubble(fromId, phrase, audioEl = null) {
@@ -4863,7 +4904,10 @@ function renderOtherPlayers() {
     const actionBadge = actionType ? document.createElement('div') : null;
     if (actionBadge) {
       actionBadge.className = `player-action-badge action-${actionType}`;
-      actionBadge.textContent = actionType === 'dudo' ? '🎲 ¡DUDO!' : '🔒 ¡CALZO!';
+      const icon = document.createElement('span');
+      icon.className = 'pab-icon';
+      icon.textContent = actionType === 'dudo' ? '🎲 ' : '🔒 ';
+      actionBadge.append(icon, actionType === 'dudo' ? '¡DUDO!' : '¡CALZO!');
     }
 
     // En póker indio (obligado) se ven los dados ajenos sin que haya reveal.
@@ -4953,6 +4997,7 @@ function renderOtherPlayers() {
   }
 
   positionPlayers();
+  renderDieDeltas();
   syncTable3D();
 }
 
@@ -5403,7 +5448,7 @@ function updateBidProb() {
   // Color thresholds use rounded value
   const pctRound = Math.round(pct);
   // Format: 2 decimals if <1% or exactly 0, 1 decimal if <10%, otherwise integer
-  const pctStr = pct <= 0 ? '0' : pct < 1 ? pct.toFixed(2) : pct < 10 ? pct.toFixed(1) : String(pctRound);
+  const pctStr = pct <= 0 ? '0' : pct < 0.1 ? '<0.1' : pct < 1 ? pct.toFixed(1) : pct > 99 && pct < 100 ? '>99' : pct < 10 ? pct.toFixed(1) : String(pctRound);
   el.className = 'bid-prob ' + (pctRound >= 60 ? 'bid-prob-high' : pctRound >= 30 ? 'bid-prob-mid' : 'bid-prob-low');
   el.textContent = `${pctStr}%`;
   el.dataset.tooltip = 'Probabilidad estimada basada en tus dados y el total en juego. Es única para cada jugador pues depende de tu mano actual.';
@@ -5423,7 +5468,7 @@ function updateCurrentBidProb() {
   if (prob === null) { el.textContent = ''; el.className = 'current-bid-prob'; return; }
   const pctRound = Math.round(prob * 100);
   const pct = prob * 100;
-  const pctStr = pct <= 0 ? '0' : pct < 1 ? pct.toFixed(2) : pct < 10 ? pct.toFixed(1) : String(pctRound);
+  const pctStr = pct <= 0 ? '0' : pct < 0.1 ? '<0.1' : pct < 1 ? pct.toFixed(1) : pct > 99 && pct < 100 ? '>99' : pct < 10 ? pct.toFixed(1) : String(pctRound);
   el.textContent = `${pctStr}%`;
   el.dataset.tooltip = 'Probabilidad estimada basada en tus dados y el total en juego. Es única para cada jugador pues depende de tu mano actual.';
   el.className = 'current-bid-prob ' + (pctRound >= 60 ? 'bid-prob-high' : pctRound >= 30 ? 'bid-prob-mid' : 'bid-prob-low');
@@ -6546,7 +6591,9 @@ function syncTable3D(opts) {
     phase: S.phase,
     isSpectator: S.isSpectator,
     myDice,
-    myLost: S.isSpectator ? 0 : Math.max(0, initialDice() - myDiceCount()),
+    // Al destapar, mis dados siguen todos a la vista: el que perdí solo está en el conteo.
+    myLost: S.isSpectator ? 0 : Math.max(0, initialDice()
+      - (S.phase === 'reveal' ? (S.players[S.playerId]?.dice_count ?? myDiceCount()) : myDiceCount())),
     matchFace: S.phase === 'reveal' ? S.revealBidFace : null,
     acesWild: !S.obligado,
     seats,
@@ -6583,6 +6630,7 @@ if (window.Table3D) {
     document.querySelector('.game-table')?.classList.toggle('table-3d', active);
     document.body.classList.toggle('table-3d-on', active);
     updateTable3DButton();
+    if (active) window.Table3D.warmEmojis(THROWABLE_EMOJIS.map(e => e.emoji));
     if (S.phase === 'playing' || S.phase === 'reveal') {
       positionPlayers();
       syncTable3D();

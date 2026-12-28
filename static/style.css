@@ -4806,16 +4806,20 @@ input.input-error {
 .rr-effect.rr-win  { color: #62e09a; }
 .reveal-count.rc-under .rc-num { color: #ff8f80; }
 
-/* Rival pegado al borde superior: su aviso va sobre el nombre; encima salía cortado. */
+/* Rival pegado al borde superior: su aviso va al costado, sobre el avatar; encima salía cortado
+   y sobre el nombre no se sabía quién era. */
 .game-table.table-3d .player-card.seat-top .player-action-badge {
-  top: 0; left: 0; right: 0; bottom: 0;
-  transform: none;
+  top: 50%;
+  bottom: auto;
+  left: auto;
+  right: calc(100% - 26px);
+  transform: translateY(-50%);
   animation: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 6px;
+  padding: 3px 7px;
+  font-size: 0.6rem;
+  letter-spacing: 0.02em;
 }
+.seat-top .pab-icon { display: none; }
 
 /* ── Menú de un rival: expulsar (anfitrión) ── */
 .ef-kick {
@@ -4949,4 +4953,51 @@ input.input-error {
   .reveal-box { padding-block: 10px; }
   .reveal-result { padding-block: 6px; margin-bottom: 6px; }
   .rr-odds { margin-top: 1px; }
+}
+
+/* ── 0.8.0 ── */
+/* Quién perdió o recuperó un dado, junto a su nombre mientras se muestra el resultado. */
+.die-delta {
+  position: absolute;
+  top: 50%;
+  left: calc(100% - 3px);
+  transform: translateY(-50%);
+  min-width: 30px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font: 800 0.86rem/1 'Inter', sans-serif;
+  text-align: center;
+  color: #fff;
+  background: #c0392b;
+  box-shadow: 0 0 0 2px rgba(4, 12, 7, 0.9), 0 2px 10px rgba(192, 57, 43, 0.7);
+  pointer-events: none;
+  z-index: 11;
+}
+.gained-die .die-delta { background: #1e8e4e; box-shadow: 0 0 0 2px rgba(4, 12, 7, 0.9), 0 2px 10px rgba(46, 204, 113, 0.6); }
+.die-delta.at-left { left: auto; right: calc(100% - 3px); }
+.die-delta.is-fresh { animation: die-delta-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+@keyframes die-delta-in { from { opacity: 0; transform: translateY(-50%) scale(2.2); } }
+.player-card.lost-die, .my-area.lost-die { border-color: #e05a4a; box-shadow: 0 0 0 1px #e05a4a, 0 0 18px rgba(224, 90, 74, 0.55); }
+.player-card.gained-die, .my-area.gained-die { border-color: #2ecc71; box-shadow: 0 0 0 1px #2ecc71, 0 0 18px rgba(46, 204, 113, 0.5); }
+@media (prefers-reduced-motion: reduce) { .die-delta.is-fresh { animation: none; } }
+
+.table3d-fx[hidden] { display: none !important; } /* Three.js le pone display en línea */
+/* Desenfocar lo de atrás obliga a rehacer el efecto en cada cuadro que cambia la mesa 3D.
+   Sobre el paño casi no se nota: va un fondo algo más opaco. */
+.game-table.table-3d :is(.player-card, .bid-area, .turn-banner, .my-area, .reveal-box) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.game-table.table-3d .bid-area { background: linear-gradient(160deg, rgba(4,12,7,0.8) 0%, rgba(2,8,4,0.76) 100%); }
+
+/* Teléfono horizontal: el resumen va arriba y el aviso abajo, chico, para que no lo tape. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .reveal-overlay { align-items: flex-start; padding-top: 6px; }
+  body.is-revealing .toast { bottom: 4px; right: 4px; left: auto; max-width: 212px; padding: 4px 8px; font-size: 0.7rem; line-height: 1.25; transform: none; }
+}
+/* El globo de chat sube un poco si ahí está el «¡Dudo!» del mismo jugador. */
+.player-card:not(.seat-top):has(.player-action-badge) .qc-bubble,
+.my-area:has(.player-action-badge:not([style*="none"])) .qc-bubble { bottom: calc(100% + 26px); }
+
+/* El jugador de arriba no tiene espacio encima: su globo va abajo, al lado de sus dados. */
+.game-table.table-3d .player-card.seat-top .qc-bubble { bottom: auto; top: calc(100% + 4px); left: calc(100% - 8px); transform: none; animation: none; }
+@media (max-width: 768px) and (max-height: 620px) and (orientation: portrait) {
+  body.is-revealing .toast { padding: 4px 10px; font-size: 0.7rem; bottom: 2px; }
 }
