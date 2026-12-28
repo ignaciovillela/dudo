@@ -656,14 +656,19 @@
 <div id="obligado-modal" class="stats-modal" style="display:none">
   <div class="stats-box">
     <h2><i class="fa-solid fa-hand-point-up" aria-hidden="true"></i> ¡Obligas!</h2>
-    <p>Elige cómo se juega esta ronda. La pinta no se puede cambiar, salvo un jugador con un dado.</p>
-    <div class="lobby-actions obligado-options">
-      <button id="obligado-btn-ciego" class="btn btn-gold" type="button" onclick="sendObligadoMode('ciego')">Nadie ve</button>
-      <button id="obligado-btn-indio" class="btn btn-gold" type="button" onclick="sendObligadoMode('indio')">Póker indio</button>
+    <p>Te queda un dado: tú decides cómo se juega esta ronda. <span id="obligado-dice-left"></span></p>
+    <div class="obligado-options">
+      <button class="obligado-option" data-mode="ciego" type="button" onclick="sendObligadoMode('ciego', true)">
+        <strong>Solo yo veo</strong><span>Miras tu dado. Los demás juegan sin ver los suyos.</span>
+      </button>
+      <button class="obligado-option" data-mode="ciego" type="button" onclick="sendObligadoMode('ciego', false)">
+        <strong>Nadie ve</strong><span>Todos juegan a ciegas, tú también.</span>
+      </button>
+      <button class="obligado-option" data-mode="indio" type="button" onclick="sendObligadoMode('indio', false)">
+        <strong>Póker indio</strong><span>Cada uno ve los dados de los demás, pero no los suyos.</span>
+      </button>
     </div>
-    <label id="obligado-see-own-row" class="paso-confirm-skip-label">
-      <input id="obligado-see-own" type="checkbox" /> En "Nadie ve", quiero ver mi dado
-    </label>
+    <p class="obligado-note">Los ases no son comodines, y la pinta solo la cambia quien tenga un dado.</p>
   </div>
 </div>
 
@@ -778,7 +783,10 @@
   <div class="reveal-box">
     <div id="reveal-count" class="reveal-count" style="display:none" aria-live="polite"></div>
     <div id="reveal-result" class="reveal-result" role="status"></div>
-    <div id="reveal-countdown" class="reveal-countdown"></div>
+    <div class="reveal-foot">
+      <span id="reveal-countdown" class="reveal-countdown"></span>
+      <button id="btn-reveal-next" class="btn-reveal-next" type="button" onclick="sendRevealSeen()" style="display:none">Seguir</button>
+    </div>
   </div>
 </div>
 

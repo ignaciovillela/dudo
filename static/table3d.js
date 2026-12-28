@@ -1066,6 +1066,8 @@
       this.myLost.lostGroup.position.set(myHalf + L.oppDie * 0.8, 0, L.myZ);
       this._moveDie(this.myLost, null);
       this._planLost(snap);
+      this._setLabel(snap.label || '');
+      this._setTurn(snap.turn);
     }
 
     _setSeatDice(s, values) {
@@ -1213,6 +1215,146 @@
         s.cup.rotation.set(0, 0, 0);
         s.cup.position.y = 0;
       });
+    }
+
+    // ── Sentido de la ronda ──
+    // Una flecha dorada da una vuelta sobre el paño. Va a ras: dados y cachos quedan por encima.
+    showDirection(clockwise) {
+      const L = this.layout;
+      if (reduceMotion || !L) return false;
+      const T = this.T, sign = clockwise ? 1 : -1, SEGMENTS = 240, RADIAL = 4;
+      const compact = isCompact();
+      const rx = L.rx * (compact ? 0.6 : 0.62), rz = L.rz * 0.62, y = L.die * 0.05, thick = L.die * 0.1;
+      // Parte delante de mí. Vista desde arriba, z crece hacia abajo.
+      const at = (a) => new T.Vector3(-Math.sin(a) * rx * sign, y, L.cz + Math.cos(a) * rz);
+      // Vuelta y media: así el tramo visible nunca se corta al pasar por el inicio.
+      const pts = Array.from({ length: 145 }, (_, i) => at(i / 144 * Math.PI * 3));
+      const curve = new T.CatmullRomCurve3(pts);
+      const mat = new T.MeshBasicMaterial({ color: 0xffd58a, transparent: true, opacity: 0.9 });
+      const tail = new T.Mesh(new T.TubeGeometry(curve, SEGMENTS, thick, RADIAL, false), mat);
+      tail.scale.y = 0.4;
+      const head = new T.Mesh(new T.CylinderGeometry(0, thick * 3.4, thick * 7, 4).rotateX(Math.PI / 2), mat);
+      head.scale.y = 0.25;
+      this.scene.add(tail, head);
+      const ahead = new T.Vector3();
+      const perSegment = RADIAL * 6;
+      this._tween(1500, 0, (t) => {
+        const u = easeInOutQuad(t) * (2 / 3);           // una vuelta
+        const length = 0.16 * Math.sin(Math.min(1, t * 1.15) * Math.PI);
+        const from = Math.max(0, Math.floor((u - length) * SEGMENTS)), to = Math.max(from + 1, Math.floor(u * SEGMENTS));
+        tail.geometry.setDrawRange(from * perSegment, (to - from) * perSegment);
+        curve.getPointAt(u, head.position);
+        head.lookAt(curve.getPointAt(Math.min(1, u + 0.01), ahead));
+        mat.opacity = 0.9 * Math.min(1, t * 8, (1 - t) * 6);
+      }, () => {
+        this.scene.remove(tail, head);
+        tail.geometry.dispose();
+        head.geometry.dispose();
+        mat.dispose();
+      });
+      return true;
+    }
+
+    // Anillo dorado en el paño, alrededor del cacho de quien juega.
+    _setTurn(pid) {
+      const s = pid ? this.seats.get(pid) : null;
+      if (!s || !s.hasCup) {
+        if (this.ring) this.ring.visible = false;
+        this.ringPid = null;
+        return;
+      }
+      const T = this.T;
+      if (!this.ring) {
+        this.ring = new T.Mesh(
+          new T.LatheGeometry([new T.Vector2(1.2, 0), new T.Vector2(1.38, 0)], 48),
+          new T.MeshBasicMaterial({ color: 0xffd58a, side: T.DoubleSide, transparent: true, depthWrite: false }));
+        this.scene.add(this.ring);
+      }
+      const size = s.dieSize * 1.15, ring = this.ring;
+      ring.visible = true;
+      ring.position.set(s.group.position.x, 0.008, s.group.position.z);
+      if (this.ringPid === pid || reduceMotion) {
+        if (this.ringPid !== pid) ring.material.opacity = 0.85;
+        this.ringPid = pid;
+        ring.scale.setScalar(size);
+        return;
+      }
+      this.ringPid = pid;
+      // Se cierra sobre el cacho y ahí queda quieto: sin nada que mover, no se gasta batería.
+      this._tween(380, 0, (t) => {
+        if (this.ringPid !== pid) return;
+        ring.scale.setScalar(size * (1 + 0.6 * (1 - easeOutCubic(t))));
+        ring.material.opacity = 0.85 * t;
+      });
+    }
+
+    // Letrero bordado en el paño: la modalidad del obligado, mientras dure la ronda.
+    _setLabel(text) {
+      if (text === (this.labelText || '')) { if (text) this._placeLabel(); return; }
+      this.labelText = text;
+      if (this.label) {
+        this.scene.remove(this.label);
+        this.label.material.map.dispose();
+        this.label.material.dispose();
+        this.label.geometry.dispose();
+        this.label = null;
+      }
+      if (!text) return;
+      const T = this.T, W = 512, H = 128;
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const ctx = c.getContext('2d');
+      ctx.font = '700 58px Cinzel, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f0cf8e';
+      ctx.fillText(text.toUpperCase(), W / 2, H / 2, W - 20);
+      const map = new T.CanvasTexture(c);
+      map.colorSpace = T.SRGBColorSpace;
+      const mat = new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false, opacity: 0.85 });
+      this.label = new T.Mesh(new T.PlaneGeometry(1, 0.25).rotateX(-Math.PI / 2), mat);
+      this.scene.add(this.label);
+      this._placeLabel();
+    }
+
+    // Nombres y dados (con los perdidos, que van hacia el centro) que cruzan esa franja.
+    _labelObstacles(top, bottom) {
+      const { W } = this, box = this.renderer.domElement.getBoundingClientRect(), out = [];
+      for (const { zone: z, cardBox: c } of this.snapshot.seats) {
+        if (c) out.push({ left: c.left - box.left, right: c.right - box.left, top: c.top - box.top, bottom: c.bottom - box.top });
+        if (!z) continue;
+        const side = z.x < W * 0.4 ? 1 : z.x > W * 0.6 ? -1 : 0;
+        out.push({
+          left: z.x - z.die * (side < 0 ? 3.6 : 2), right: z.x + z.die * (side > 0 ? 3.6 : 2),
+          top: z.y - z.die * 1.6, bottom: z.y + z.die * (side ? 1.6 : 2.6),
+        });
+      }
+      return out.filter(o => o.top < bottom && o.bottom > top);
+    }
+
+    // Justo sobre la apuesta en vertical; a su izquierda donde sobra ancho.
+    _placeLabel() {
+      const { W, H } = this, L = this.layout;
+      const bid = this.snapshot?.bidBox, box = this.renderer.domElement.getBoundingClientRect();
+      if (!this.label || !L || !bid) return;
+      const beside = W > H;
+      const y = beside ? (bid.top + bid.bottom) / 2 - box.top : bid.top - box.top - W * 0.045;
+      let px = Math.min(190, W * 0.34), x = W / 2;
+      if (beside) {
+        const right = bid.left - box.left - 12;
+        const left = Math.max(W * 0.09, ...this._labelObstacles(y - 14, y + 14).filter(o => o.left < right).map(o => o.right + 8));
+        px = Math.min(px, right - left);
+        x = (left + right) / 2;
+      } else if (this._labelObstacles(y - 9, y + 9).some(o => o.left < x + px / 2 && o.right > x - px / 2)) {
+        px = 0;
+      }
+      // Sin un hueco libre no se escribe: la modalidad ya sale en el texto del turno.
+      this.label.visible = px > 60;
+      if (!this.label.visible) return;
+      const a = this.screenToGround(x, y), b = this.screenToGround(x + px, y);
+      if (!a || !b) return;
+      this.label.position.set(a.x, 0.006, a.z);
+      this.label.scale.setScalar(a.distanceTo(b));
     }
 
     // ── Emojis lanzados ──
@@ -1674,6 +1816,11 @@
 
     // ¿Esta capa muestra los dados que se pierden y se recuperan?
     movesDice() { return this.isActive() && !reduceMotion; },
+
+    // Muestra hacia dónde gira la ronda. false: no se pudo (se usa la versión 2D).
+    showDirection(clockwise) { return this.isActive() && this._scene.showDirection(clockwise); },
+
+    showsLabel() { return this.isActive() && !!this._scene.label?.visible; },
 
     warmEmojis(list) { if (this.isActive()) this._scene.warmEmojis(list); },
 

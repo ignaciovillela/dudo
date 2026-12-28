@@ -34,6 +34,15 @@ def test_survived_lie_counts_only_bids_nobody_challenged():
     assert by_kind(game)["bluff"]["player_id"] == "a"
 
 
+def test_a_likely_false_bid_is_not_a_great_lie():
+    game = make_game({"a": [2, 3], "b": [4, 5], "c": [4, 5]})
+    game.bid_history = [bid(1, 6, "a"), bid(2, 4, "b")]  # 80% de que hubiera un seis o un as
+    game.current_bid = game.bid_history[-1]
+    challenge(game, DudoAction, "c")
+    assert game.lies_survived == {"a": 1}
+    assert "bluff" not in by_kind(game)
+
+
 def test_true_bids_are_not_lies():
     game = make_game({"a": [2, 2], "b": [4, 4]})
     game.bid_history = [bid(2, 2, "a"), bid(3, 4, "b")]

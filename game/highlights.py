@@ -24,6 +24,8 @@ MAX_TITLES = 6
 
 # Dudar algo casi imposible no es heroico: pide al menos esta probabilidad de ser cierta.
 MIN_HEROIC_PROB = 0.25
+# Una apuesta falsa solo es una gran mentira si era improbable.
+MAX_BLUFF_PROB = 0.5
 
 # Los récords le hablan a su dueño; los momentos de la partida, a toda la mesa.
 _SECOND_PERSON = {"Apostó": "Apostaste", "Dudó": "Dudaste", "Calzó": "Calzaste", "Volvió": "Volviste"}
@@ -115,6 +117,8 @@ def record_challenge(game: "Game", result) -> None:
             continue
         _add(game.lies_survived, bid.player_id)
         prob = prob_at_least(game, bid.player_id, bid)
+        if prob > MAX_BLUFF_PROB:
+            continue  # lo más probable era que fuera cierta: no es una gran mentira
         _keep(game, "bluff", 1 - prob, bid.player_id, bid.player_name,
               f"Apostó {_bid_text(bid)}, había {actual} y nadie dudó "
               f"({_percent(prob)} de probabilidad)")

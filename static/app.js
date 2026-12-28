@@ -130,12 +130,17 @@ function diceScreenPoint(pid, recovered = false) {
   return visibleCenter(card?.querySelector(isMe ? '#my-dice-row' : '.player-card-dice')) || visibleCenter(card);
 }
 
+// En el último resultado la fase ya es game_over, pero la mesa todavía lo muestra.
+function isShowingResult() {
+  return S.phase === 'reveal' || (S.phase === 'game_over' && document.body.classList.contains('is-revealing'));
+}
+
 // Quién perdió o recuperó un dado: el dado se mueve y su nombre queda marcado hasta la próxima ronda.
 function showDieDelta(pid, delta) {
   const in3D = !!window.Table3D?.movesDice();
   const round = S.roundNum;
   setTimeout(() => {
-    if (S.phase !== 'reveal' || S.roundNum !== round) return;
+    if (!isShowingResult() || S.roundNum !== round) return;
     // En 3D el dado que se mueve es el de la mesa.
     if (!in3D) animateDieCup(pid, delta < 0 ? 'exit' : 'enter');
     S.dieDelta[pid] = delta;
@@ -147,7 +152,7 @@ function showDieDelta(pid, delta) {
 function renderDieDeltas(fresh = null) {
   document.querySelectorAll('.die-delta').forEach(el => el.remove());
   document.querySelectorAll('.lost-die, .gained-die').forEach(el => el.classList.remove('lost-die', 'gained-die'));
-  if (S.phase !== 'reveal') return;
+  if (!isShowingResult()) return;
   for (const [pid, delta] of Object.entries(S.dieDelta)) {
     const card = pid === S.playerId ? document.getElementById('self-card')
       : document.querySelector(`.player-card[data-pid="${CSS.escape(pid)}"]`);
@@ -1917,6 +1922,7 @@ function handleMsg(msg) {
     obligado_choose:    onObligadoChoose,
     obligado_set:       onObligadoSet,
     fast_forward:       onFastForward,
+    reveal_seen:        onRevealSeen,
     new_records:        onNewRecords,
   };
   const fn = H[msg.type];
@@ -2544,6 +2550,8 @@ function onDirectionSet(msg) {
 }
 
 function showDirectionEffect(dir) {
+  // En 3D una flecha da la vuelta por el paño, sin tapar nada.
+  if (window.Table3D?.showDirection(dir === 'cw')) return;
   const overlay = document.getElementById('direction-overlay');
   if (!overlay) return;
   const icon = overlay.querySelector('.dir-icon i');
@@ -2917,6 +2925,8 @@ function onNewRecords(msg) {
 function onGameOver(msg) {
   stopTurnCountdown();
   S.phase = 'game_over';
+  const countdown = document.getElementById('reveal-countdown');
+  if (countdown.textContent) countdown.textContent = revealCountdownText();
   document.getElementById('toast').classList.remove('show'); // un aviso de la ronda ya no viene al caso
   // Se reinicia ahora y no al cerrar el overlay: mientras tanto otros pueden aceptar la revancha.
   for (const p of Object.values(S.players)) if (!p.is_bot) p.ready = false;
@@ -3002,13 +3012,15 @@ function onGameOver(msg) {
   if (rematchHint) rematchHint.style.display = canRematch ? '' : 'none';
 
   const revealSeconds = Number(msg.reveal_seconds || 7);
-  S.gameOverTimer = setTimeout(() => {
-    S.gameOverTimer = null;
+  S.showGameOver = () => {
+    clearTimeout(S.gameOverTimer);
+    S.gameOverTimer = S.showGameOver = null;
     hideReveal();
     const endSfx = isLoserMode ? (isLoser ? 'lose' : 'win') : (isWinner ? 'win' : 'lose');
     playSfx(endSfx);
     overlay.style.display = 'flex';
-  }, Math.max(0, revealSeconds) * 1000);
+  };
+  S.gameOverTimer = setTimeout(() => S.showGameOver?.(), Math.max(0, revealSeconds) * 1000);
   stopVoice();
 }
 
@@ -3538,6 +3550,11 @@ function onQuickChat(msg) {
 
 // Las cartas laterales quedan pegadas al borde: correr el globo para que no se corte.
 function keepBubbleOnScreen(bubble) {
+  // En 2D, si arriba chocaría con los botones de la mesa, sale bajo la carta.
+  const table = bubble.closest('.game-table');
+  if (table && !table.classList.contains('table-3d')) {
+    bubble.classList.toggle('below', bubble.getBoundingClientRect().top < table.getBoundingClientRect().top + 44);
+  }
   bubble.style.marginLeft = bubble.style.marginBottom = '';
   // offset* no dependen de la animación de entrada.
   const card = bubble.parentElement;
@@ -4426,7 +4443,7 @@ function renderRevealCount(msg) {
   const sub = document.createElement('div');
   sub.className = 'rc-sub';
   const parts = [`se apostaron ${bid.quantity}`];
-  if (bid.face !== 1 && !S.obligado) {
+  if (aces) { // sin ases no hay nada que desglosar
     parts.push(`${natural} ${faceName(bid.face, natural !== 1)} + ${aces} ${faceName(1, aces !== 1)}`);
   }
   sub.textContent = parts.join(' · ');
@@ -4493,6 +4510,8 @@ function renderRevealResult(msg, odds = '') {
 
 function hideReveal() {
   document.getElementById('reveal-overlay').style.display = 'none';
+  clearTimeout(revealNextTimer);
+  document.getElementById('btn-reveal-next').style.display = 'none';
   document.body.classList.remove('is-revealing');
   const rc = document.getElementById('reveal-count');
   if (rc) { rc.style.display = 'none'; rc.replaceChildren(); }
@@ -4533,12 +4552,52 @@ function animateDieGain(pid) {
   target.addEventListener('animationend', () => target.classList.remove('die-gained'), { once: true });
 }
 
+// «Seguir»: termina el resultado apenas todas las personas en juego lo hayan visto.
+let revealNextTimer = null;
+function showRevealNext() {
+  const btn = document.getElementById('btn-reveal-next');
+  clearTimeout(revealNextTimer);
+  btn.style.display = 'none';
+  // Aparece cuando ya se vio quién perdió el dado; así tampoco se toca sin querer al dudar.
+  revealNextTimer = setTimeout(() => {
+    const people = Object.values(S.players).filter(p => !p.is_bot && p.connected);
+    const someoneAlive = people.some(p => p.dice_count > 0);
+    const canSkip = !S.isSpectator && (S.phase === 'game_over' || (S.phase === 'reveal'
+      && (!someoneAlive || S.players[S.playerId]?.dice_count > 0)));
+    if (!canSkip) return;
+    btn.disabled = false;
+    btn.textContent = 'Seguir';
+    btn.style.display = '';
+  }, 1500);
+}
+
+function sendRevealSeen() {
+  const btn = document.getElementById('btn-reveal-next');
+  if (btn.disabled || btn.style.display === 'none') return;
+  btn.disabled = true;
+  playSfx('click');
+  if (S.phase === 'game_over') S.showGameOver?.();
+  else send({ type: 'reveal_seen' });
+}
+
+function onRevealSeen(msg) {
+  const btn = document.getElementById('btn-reveal-next');
+  if (S.phase !== 'reveal') return;
+  if ((msg.player_ids || []).includes(S.playerId)) {
+    btn.textContent = msg.missing === 1 ? 'Falta 1' : `Faltan ${msg.missing}`;
+  }
+}
+
 let countdownTimer = null;
+let revealCountdownText = null;
 function startRevealCountdown(seconds) {
   if (countdownTimer) clearInterval(countdownTimer);
   const el = document.getElementById('reveal-countdown');
   let remaining = seconds;
-  el.textContent = `Nueva ronda en ${remaining}…`;
+  const short = window.innerHeight <= 500; // al lado va el botón «Seguir»
+  const text = revealCountdownText = () => `${S.phase === 'game_over' ? (short ? 'Final' : 'Resultado final') : (short ? 'Ronda' : 'Nueva ronda')} en ${remaining}…`;
+  el.textContent = text();
+  showRevealNext();
   countdownTimer = setInterval(() => {
     remaining--;
     if (remaining <= 0) {
@@ -4546,7 +4605,7 @@ function startRevealCountdown(seconds) {
       el.textContent = '';
     } else {
       if (remaining <= 3) playSfx('tick');
-      el.textContent = `Nueva ronda en ${remaining}…`;
+      el.textContent = text();
     }
   }, 1000);
 }
@@ -5022,20 +5081,18 @@ function onObligadoChoose(msg) {
   if (!isMe) return;
   const modes = msg.modes || [];
   for (const mode of Object.keys(OBLIGADO_MODE_NAMES)) {
-    const btn = document.getElementById(`obligado-btn-${mode}`);
-    if (btn) btn.style.display = modes.includes(mode) ? '' : 'none';
+    document.querySelectorAll(`.obligado-option[data-mode="${mode}"]`)
+      .forEach(btn => { btn.style.display = modes.includes(mode) ? '' : 'none'; });
   }
-  const seeOwn = document.getElementById('obligado-see-own-row');
-  if (seeOwn) seeOwn.style.display = modes.includes('ciego') ? '' : 'none';
+  document.getElementById('obligado-dice-left').textContent = `Hay ${S.totalDice} dados en la mesa.`;
   const modal = document.getElementById('obligado-modal');
   if (modal) modal.style.display = 'flex';
   if (Number(msg.turn_timeout_seconds) > 0) startTurnCountdown(Number(msg.turn_timeout_seconds));
   playSfx('yourTurn');
 }
 
-function sendObligadoMode(mode) {
+function sendObligadoMode(mode, seeOwn) {
   playSfx('click');
-  const seeOwn = mode === 'ciego' && !!document.getElementById('obligado-see-own')?.checked;
   send({ type: 'obligado_mode', mode, see_own: seeOwn });
 }
 
@@ -5049,7 +5106,11 @@ function onObligadoSet(msg) {
   const name = S.players[msg.player_id]?.name || msg.player_name;
   const extra = msg.mode === 'ciego' && msg.see_own ? ' (ve su dado)' : '';
   log(`${name} obliga: ${OBLIGADO_MODE_NAMES[msg.mode] || msg.mode}${extra}`, 'system');
-  showToast(`Obligado: ${OBLIGADO_MODE_NAMES[msg.mode] || msg.mode}`);
+  if (S.obligado) Object.assign(S.obligado, { mode: msg.mode, see_own: !!msg.see_own });
+  syncTable3D();
+  // Quien juega la ve en el texto del turno; un aviso flotante le taparía los botones.
+  const inGame = !S.isSpectator && S.players[S.playerId]?.dice_count > 0;
+  if (!inGame && !window.Table3D?.showsLabel()) showToast(`Obligado: ${OBLIGADO_MODE_NAMES[msg.mode] || msg.mode}`);
 }
 
 function renderMyDice(animate = false) {
@@ -5147,11 +5208,13 @@ function diceValidasParaPaso(dice) {
 // Una línea que dice de quién es el turno y qué se puede hacer ahora.
 function turnHint({ isMyTurn, canDudo, canCalzo }) {
   if (isMyTurn) {
+    if (S.obligado?.mode) return `${OBLIGADO_MODE_NAMES[S.obligado.mode]} · ${S.currentBid ? 'tu turno' : 'abre la ronda'}`;
     if (S.activePaso) return 'Tu turno: apuesta o duda el paso';
     return S.currentBid ? 'Tu turno: sube, duda o calza' : 'Tu turno: abre la ronda';
   }
   const name = S.players[S.currentPid]?.name;
   if (S.phase !== 'playing' || !name) return 'Esperando la próxima jugada…';
+  if (S.obligado?.mode) return `${OBLIGADO_MODE_NAMES[S.obligado.mode]} · juega ${name}`;
   if (canDudo && canCalzo) return `Juega ${name}. Puedes dudar o calzar`;
   if (canDudo) return `Juega ${name}. Puedes dudar`;
   return `Juega ${name}…`;
@@ -6579,6 +6642,7 @@ function syncTable3D(opts) {
       diceCount: p.dice_count || 0,
       lost: Math.max(0, initialDice() - (p.dice_count || 0)),
       zone: card._zone || null,
+      cardBox: S.obligado ? card.getBoundingClientRect() : null,
       // Reveal: todos los dados. Obligado en póker indio: los ajenos que ves.
       revealed: S.phase === 'reveal' ? (S.revealDice[pid] || null) : (S.obligadoDice[pid] || null),
     });
@@ -6596,6 +6660,9 @@ function syncTable3D(opts) {
       - (S.phase === 'reveal' ? (S.players[S.playerId]?.dice_count ?? myDiceCount()) : myDiceCount())),
     matchFace: S.phase === 'reveal' ? S.revealBidFace : null,
     acesWild: !S.obligado,
+    bidBox: table.querySelector('.bid-area')?.getBoundingClientRect() || null,
+    turn: S.phase === 'playing' ? S.currentPid : null,
+    label: S.obligado?.mode ? (OBLIGADO_MODE_NAMES[S.obligado.mode] || '') : '',
     seats,
     avoid: tableObstacles(table),
   }, opts);
@@ -6764,6 +6831,7 @@ document.addEventListener('keydown', e => {
   // Ctrl/Cmd+A o +S son del navegador: no deben costar un dado.
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (closeTopModal(e)) return;
+  if (e.key === 'Enter' && S.phase !== 'playing') { sendRevealSeen(); return; }
   if (S.phase !== 'playing') return;
   const isMyTurn = S.currentPid === S.playerId;
   const key = e.key.toLowerCase();

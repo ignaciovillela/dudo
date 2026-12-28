@@ -16,6 +16,24 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.9.0] - 2026-12-28
+
+### Added
+- Botón **Seguir** en el resultado de la ronda: cuando todas las personas en juego lo tocan (los bots no cuentan) parte la ronda siguiente, sin esperar los 7 segundos. En el último resultado lleva directo al final. También con Enter. Mensaje nuevo `reveal_seen`.
+- La modalidad del obligado queda a la vista toda la ronda: en el texto del turno y, donde hay espacio, escrita en el paño 3D.
+- Anillo dorado en el paño 3D alrededor del cacho de quien juega.
+
+### Changed
+- Al obligar se elige entre tres opciones explicadas (*Solo yo veo*, *Nadie ve*, *Póker indio*), en vez de dos botones y una casilla.
+- El cambio de sentido se muestra en 3D con una flecha que da la vuelta por el paño, sin tapar la apuesta. En 2D la flecha es más transparente.
+- Los globos de chat son más chicos en pantallas chicas: tapaban dados al destapar.
+- La «mayor mentira» de la partida pide que la apuesta fuera improbable (50% o menos).
+
+### Fixed
+- En el último resultado de la partida no aparecía el «−1» de quien quedaba fuera, y el contador hablaba de una «nueva ronda».
+- En 2D, en el celular, los globos de chat quedaban detrás de los botones de arriba: ahora salen bajo la carta.
+- Quien perdía su último dado se veía apagado antes de que se alcanzara a leer.
+
 ## [0.8.0] - 2026-12-28
 
 ### Added

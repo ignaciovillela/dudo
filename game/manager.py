@@ -101,6 +101,8 @@ class GameManager:
         # Se cancelan antes de crear uno nuevo para evitar duplicados por bid.
         self.gavilan_tasks: dict[tuple[str, str], asyncio.Task] = {}
         self.absence_sweep_tasks: dict[str, asyncio.Task] = {}
+        # Resultado en pantalla: room_id → (evento que lo termina, quiénes ya lo vieron)
+        self.reveal_waits: dict[str, tuple[asyncio.Event, set[str]]] = {}
 
     # ------------------------------------------------------------------ state persistence
 
@@ -491,6 +493,7 @@ class GameManager:
             "quick_chat": self._h_quick_chat,
             "audio_clip": self._h_audio_clip,
             "fast_forward": self._h_fast_forward,
+            "reveal_seen": self._h_reveal_seen,
         }
         handler = handlers.get(msg_type)
         if handler:
@@ -1684,6 +1687,37 @@ class GameManager:
         if game.phase == "playing":
             await self._announce_turn(room_id, game)
 
+    async def _wait_reveal(self, room_id: str, game: Game) -> None:
+        """Espera lo que dura el resultado, o hasta que todas las personas lo hayan visto."""
+        entry = (asyncio.Event(), set())
+        self.reveal_waits[room_id] = entry
+        try:
+            await asyncio.wait_for(entry[0].wait(), self._reveal_seconds(game))
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            if self.reveal_waits.get(room_id) is entry:
+                del self.reveal_waits[room_id]
+
+    @staticmethod
+    def _reveal_voters(game: Game) -> set[str]:
+        """Quiénes deciden si se sigue: las personas con dados o, si no queda ninguna, las eliminadas."""
+        people = [p for p in game.players.values() if p.connected and not p.is_bot]
+        return {p.id for p in people if p.dice_count > 0} or {p.id for p in people}
+
+    async def _h_reveal_seen(self, room_id, player_id, game, msg):
+        entry = self.reveal_waits.get(room_id)
+        voters = self._reveal_voters(game)
+        if not entry or game.phase != "reveal" or player_id not in voters:
+            return
+        done, seen = entry
+        seen.add(player_id)
+        missing = len(voters - seen)
+        if missing:
+            await self._broadcast(room_id, {"type": "reveal_seen", "player_ids": sorted(seen & voters), "missing": missing})
+        else:
+            done.set()
+
     async def _new_round(self, room_id: str, game: Game, first_player_id: str,
                          obligador: str | None = None):
         game.phase = "reveal"
@@ -1691,7 +1725,7 @@ class GameManager:
         game.next_obligador = obligador or ""
         finished_round = game.round_number
         self._cancel_turn_timeout(room_id)
-        await asyncio.sleep(self._reveal_seconds(game))
+        await self._wait_reveal(room_id, game)
 
         # Durante la espera la partida pudo terminar (abandono) o la sala limpiarse.
         if (self.games.get(room_id) is not game or game.phase != "reveal"
