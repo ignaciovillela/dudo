@@ -103,7 +103,7 @@ class RuleConfig:
     turn_timeout_seconds: int = 0
     allow_throwable_emojis: bool = True
     bot_chat_enabled: bool = True
-    allow_ghost_gavilan: bool = False
+    allow_ghost_gavilan: bool = True
     # Modalidades de obligado habilitadas; vacía = sin obligado
     obligado_modes: list = field(default_factory=lambda: list(OBLIGADO_MODES))
     initial_dice: int = 5  # 3..6; también es el tope al recuperar dados

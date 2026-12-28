@@ -227,7 +227,8 @@ class GameManager:
             passed_players=set(gd.get("passed_players", [])),
             direction=gd["direction"],
             round_first_player=gd.get("round_first_player", ""),
-            rules=RuleConfig.from_payload(gd.get("rules")),
+            # Una sala guardada antes de que existiera la regla sigue sin ella.
+            rules=RuleConfig.from_payload({"allow_ghost_gavilan": False, **(gd.get("rules") or {})}),
             elimination_order=list(gd.get("elimination_order", [])),
             streaks=dict(gd.get("streaks", {})),
             best_streaks=dict(gd.get("best_streaks", {})),
