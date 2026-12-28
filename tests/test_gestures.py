@@ -24,6 +24,11 @@ def table(manager):  # noqa: F811
     ("b", {"kind": "stare"}, False),
     ("yo", {"kind": "scare", "target_id": "b"}, True),
     ("b", {"kind": "scare", "target_id": "c"}, False),      # asustar es de fantasmas
+    ("b", {"kind": "toast", "target_id": "c"}, True),
+    ("yo", {"kind": "five", "target_id": "b"}, True),
+    ("b", {"kind": "toast"}, False),
+    ("b", {"kind": "luck"}, True),
+    ("yo", {"kind": "luck"}, False),                        # sin dados no hay suerte que pedir
     ("b", {"kind": "otro"}, False),
     ("b", {"kind": ["knock"]}, False),
 ])
@@ -56,3 +61,42 @@ def test_gesture_changes_nothing_in_the_game(manager):  # noqa: F811
     before = (game.current_player_id(), game.current_bid, game.phase, {p: list(v.dice) for p, v in game.players.items()})
     send(manager, "yo", kind="scare", target_id="b")
     assert before == (game.current_player_id(), game.current_bid, game.phase, {p: list(v.dice) for p, v in game.players.items()})
+
+
+def offer(manager, pid, kind, target):  # noqa: F811
+    run(manager.handle_message("test", pid, {"type": "gesture", "kind": kind, "target_id": target}))
+
+
+@pytest.mark.parametrize("kind", ["toast", "five", "stare"])
+def test_returning_a_gesture_answers_it_once(manager, kind):  # noqa: F811
+    _, ws = table(manager)
+    offer(manager, "b", kind, "c")
+    offer(manager, "c", kind, "b")
+    first, second = ws["yo"].of_type("gesture")
+    assert (first["reply"], second["reply"]) == (False, True)
+    assert (second["loser_id"] in ("b", "c")) is (kind == "stare")
+    manager.last_message_at.clear()
+    offer(manager, "c", kind, "b")  # ya respondió: esto es un gesto nuevo
+    assert ws["yo"].of_type("gesture")[-1]["reply"] is False
+
+
+def test_only_who_was_offered_can_answer_and_in_time(manager):  # noqa: F811
+    _, ws = table(manager)
+    offer(manager, "b", "toast", "c")
+    offer(manager, "yo", "toast", "b")
+    offer(manager, "c", "five", "b")
+    assert not any(m["reply"] for m in ws["c"].of_type("gesture"))
+    manager.last_message_at.clear()
+    manager.gesture_offers = {k: 0.0 for k in manager.gesture_offers}  # se pasó el tiempo
+    offer(manager, "c", "toast", "b")
+    assert ws["c"].of_type("gesture")[-1]["reply"] is False
+
+
+def test_bots_answer(manager, monkeypatch):  # noqa: F811
+    game, _ = table(manager)
+    game.players["c"].is_bot = True
+    monkeypatch.setattr("game.manager.random.random", lambda: 0.0)
+    asked = []
+    monkeypatch.setattr(manager, "_gesture_later", lambda room, g, bot, msg, *_: asked.append((bot, msg)))
+    offer(manager, "b", "toast", "c")
+    assert asked == [("c", {"kind": "toast", "target_id": "b"})]

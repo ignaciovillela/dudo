@@ -16,6 +16,19 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.14.0] - 2026-12-28
+
+### Added
+- **Gestos que se responden.** Brindar, chocar los cinco y mirar fijo ahora esperan respuesta: a quien se los hacen le aparece un botón sobre su nombre. Si responde, los vasos chocan, las manos se encuentran o empieza un duelo de miradas (pierde quien pestañea primero, al azar). Si no, el vaso o la mano se cansa y baja. Los bots casi siempre responden.
+- **Pedir suerte**: tréboles alrededor de tus dados.
+
+### Changed
+- **La mesa 2D tiene sus propios gestos** (`static/gestures.js`): el fantasma vuela, crece y grita «¡BU!»; los ojos se posan junto a su víctima y la siguen; el puño hace saltar las tarjetas; los dados del cacho dan vueltas.
+- El fantasma 2D es el mismo dibujo que en 3D: duerme con los ojos cerrados y se levanta de la tarjeta al nacer.
+
+### Fixed
+- En 2D los gestos caían girando y podían quedar patas arriba sobre los botones de apostar.
+
 ## [0.13.1] - 2026-12-28
 
 ### Changed

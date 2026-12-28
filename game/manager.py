@@ -46,8 +46,11 @@ _FAST_DELAY_FACTOR = 0.12
 # quedan fuera: el cliente envía varios seguidos, por ejemplo al aceptar la revancha.
 _CHAT_MESSAGES = frozenset({"emoji", "gesture", "quick_chat", "audio_clip", "rename", "dice_set"})
 # Gestos sobre la mesa: no cambian la partida. Los de `_AIMED_GESTURES` van dirigidos a alguien.
-_GESTURES = frozenset({"knock", "rattle", "stare", "scare"})
-_AIMED_GESTURES = frozenset({"stare", "scare"})
+_GESTURES = frozenset({"knock", "rattle", "luck", "stare", "toast", "five", "scare"})
+_AIMED_GESTURES = frozenset({"stare", "toast", "five", "scare"})
+# Se responden devolviendo el mismo gesto: duelo de miradas, salud, choque de manos.
+_REPLY_GESTURES = frozenset({"stare", "toast", "five"})
+_REPLY_WINDOW = 9.0  # segundos para responder
 _GESTURE_COOLDOWN = 2.5  # segundos entre gestos de una misma persona
 _PLAY_MESSAGES = frozenset({"bid", "paso", "dudo", "calzo", "direction"})
 
@@ -98,6 +101,8 @@ class GameManager:
         self.hosts: dict[str, str] = {}
         self.last_message_at: dict[str, float] = {}
         self.gesture_tasks: set[asyncio.Task] = set()
+        # (sala, quien ofrece, a quién, gesto) → hasta cuándo se puede responder
+        self.gesture_offers: dict[tuple, float] = {}
         self.turn_timeout_tasks: dict[str, asyncio.Task] = {}
         self.disconnect_resolution_tasks: dict[tuple[str, str], asyncio.Task] = {}
         self.room_cleanup_tasks: dict[str, asyncio.Task] = {}
@@ -1541,7 +1546,7 @@ class GameManager:
         })
 
     async def _h_gesture(self, room_id, player_id, game, msg):
-        """Gesto sobre la mesa (golpearla, agitar el cacho, mirar fijo o asustar siendo fantasma)."""
+        """Gesto sobre la mesa. Devolver el mismo gesto a quien lo hizo es responderle."""
         kind = msg.get("kind")
         sender = game.players.get(player_id)
         if not isinstance(kind, str) or kind not in _GESTURES or not sender:
@@ -1549,7 +1554,7 @@ class GameManager:
         if not game.rules.allow_throwable_emojis or game.phase not in ("playing", "reveal"):
             return
         alive = sender.dice_count > 0
-        if (kind == "rattle" and not alive) or (kind == "scare" and alive):
+        if (kind in ("rattle", "luck") and not alive) or (kind == "scare" and alive):
             return
         target_id = None
         if kind in _AIMED_GESTURES:
@@ -1557,17 +1562,34 @@ class GameManager:
             if not isinstance(target_id, str) or target_id not in game.players or target_id == player_id:
                 return
         now = time.monotonic()
-        key = f"{player_id}:gesture"
-        if now - self.last_message_at.get(key, float("-inf")) < _GESTURE_COOLDOWN:
-            return
-        self.last_message_at[key] = now
+        self.gesture_offers = {k: until for k, until in self.gesture_offers.items() if until > now}
+        # Responder no espera la pausa: cada ofrecimiento sirve una sola vez.
+        reply = self.gesture_offers.pop((room_id, target_id, player_id, kind), None) is not None
+        if not reply:
+            key = f"{player_id}:gesture"
+            if now - self.last_message_at.get(key, float("-inf")) < _GESTURE_COOLDOWN:
+                return
+            self.last_message_at[key] = now
+            if kind in _REPLY_GESTURES:
+                self.gesture_offers[(room_id, player_id, target_id, kind)] = now + _REPLY_WINDOW
         await self._broadcast(room_id, {
             "type": "gesture",
             "kind": kind,
             "from_id": player_id,
             "from_name": sender.name,
             "target_id": target_id,
+            "reply": reply,
+            # El duelo de miradas se sortea: quién pestañea primero.
+            "loser_id": random.choice([player_id, target_id]) if reply and kind == "stare" else None,
         })
+        if not reply and kind in _REPLY_GESTURES:
+            self._maybe_bot_reply(room_id, game, kind, player_id, target_id)
+
+    def _maybe_bot_reply(self, room_id: str, game: Game, kind: str, from_id: str, bot_id: str):
+        """Los bots casi siempre responden; a veces te dejan con la mano estirada."""
+        if not game.players[bot_id].is_bot or not game.rules.bot_chat_enabled or random.random() > 0.75:
+            return
+        self._gesture_later(room_id, game, bot_id, {"kind": kind, "target_id": from_id}, 1.0, 2.4)
 
     def _maybe_bot_gesture(self, room_id: str, game: Game):
         """De vez en cuando un bot hace un gesto. Es al azar: no puede delatar sus dados
@@ -1581,14 +1603,15 @@ class GameManager:
         others = [p.id for p in game.players.values() if p.id != bot.id and p.dice_count > 0]
         if not others:
             return
-        kind = "scare" if bot.dice_count <= 0 else random.choice(["stare", "stare", "rattle", "knock"])
-        msg = {"kind": kind, "target_id": random.choice(others)}
+        kind = "scare" if bot.dice_count <= 0 else random.choice(["stare", "toast", "five", "rattle", "luck", "knock"])
+        self._gesture_later(room_id, game, bot.id, {"kind": kind, "target_id": random.choice(others)}, 0.6, 2.0)
 
+    def _gesture_later(self, room_id: str, game: Game, bot_id: str, msg: dict, least: float, most: float):
         async def _runner():
-            await asyncio.sleep(random.uniform(0.6, 2.0))
+            await asyncio.sleep(random.uniform(least, most))
             current = self.games.get(room_id)
             if current is game and room_id not in self.paused_rooms:
-                await self._h_gesture(room_id, bot.id, game, msg)
+                await self._h_gesture(room_id, bot_id, game, msg)
 
         task = asyncio.create_task(_runner())
         self.gesture_tasks.add(task)

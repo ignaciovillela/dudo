@@ -5156,21 +5156,7 @@ button.direction-indicator { padding: 0; font: inherit; font-size: 1.2rem; }
 }
 .ef-gesture:hover, .ef-gesture:focus-visible { background: rgba(232,184,109,0.24); }
 .ef-gesture[data-kind="scare"] { background: rgba(139,92,246,0.2); border-color: rgba(167,139,250,0.55); }
-.table-knock { animation: tableKnock 0.75s ease-out; }
-@keyframes tableKnock {
-  0%, 48%, 100% { translate: 0 0; }
-  14% { translate: 0 -9px; }
-  28% { translate: 0 2px; }
-  62% { translate: 0 -13px; }
-  80% { translate: 0 2px; }
-}
-.cup-rattle { animation: cupRattle 0.8s linear; }
-@keyframes cupRattle {
-  0%, 100% { rotate: 0deg; }
-  12%, 36%, 60%, 84% { rotate: -7deg; }
-  24%, 48%, 72% { rotate: 7deg; }
-}
-@media (prefers-reduced-motion: reduce) { .ghost-chip, .table-knock, .cup-rattle { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ghost-chip, .gesture-reply { animation: none; } }
 /* Cuántas rondas le faltan para poder volver. */
 .ghost-wait { font-size: 0.72rem; color: #c4b5fd; white-space: nowrap; }
 .player-card.eliminated { opacity: 0.7; filter: none; }
@@ -5187,3 +5173,38 @@ button.direction-indicator { padding: 0; font: inherit; font-size: 1.2rem; }
   .is-ghost .dice-row .ghost-chip { font-size: 1.7rem; }
 }
 @media (max-width: 350px), (max-height: 400px) { .game-table:not(.table-3d) .player-card.eliminated .player-card-avatar { display: none; } }
+
+/* ── 0.14.0: gestos en 2D (gestures.js) y botón para responderlos ── */
+.gesture-layer { position: fixed; inset: 0; pointer-events: none; z-index: 900; overflow: hidden; }
+.gesture-layer > * { position: absolute; left: 0; top: 0; will-change: transform; }
+.gesture-layer svg { display: block; width: 100%; overflow: visible; }
+.g-emoji { line-height: 1; filter: drop-shadow(0 4px 5px rgba(0,0,0,0.5)); }
+.g-ring { aspect-ratio: 1.9; border: 4px solid #ffd58a; border-radius: 50%; }
+.g-spark path { stroke: #ffd977; stroke-width: 6; stroke-linecap: round; }
+.g-eyes { filter: drop-shadow(0 4px 5px rgba(0,0,0,0.5)); }
+.g-ghost { filter: drop-shadow(0 0 14px rgba(167,139,250,0.9)); }
+.ghost-svg { display: block; overflow: visible; }
+.ghost-svg .gs-shut, .ghost-chip--asleep .gs-open, .ghost-svg .gs-mouth { display: none; }
+.ghost-chip--asleep .gs-shut, .g-ghost--boo .gs-mouth { display: block; }
+.g-ghost--boo .gs-mouth { rx: 10px; ry: 13px; cy: 66px; }
+.g-ghost--boo .gs-arm-l { cx: 6px; cy: 30px; }
+.g-ghost--boo .gs-arm-r { cx: 94px; cy: 30px; }
+.g-boo { position: absolute; left: 88%; top: -6%; font: 800 1.15rem/1 Inter, sans-serif; color: #1b1430; background: #fff; padding: 6px 9px; border-radius: 12px 12px 12px 2px; opacity: 0; }
+.g-ghost--flip .g-boo { left: auto; right: 88%; border-radius: 12px 12px 2px 12px; }
+.g-ghost--boo .g-boo { opacity: 1; }
+.ghost-away .ghost-chip { visibility: hidden; }
+.ghost-chip .ghost-svg { width: 1.1em; }
+.player-card .ghost-chip { font-size: 1.35rem; margin: -5px 0; }
+.gesture-reply {
+  position: fixed; z-index: 1000; transform: translate(-50%, -50%); white-space: nowrap; cursor: pointer;
+  min-height: 40px; padding: 6px 16px; border-radius: 20px; border: 2px solid #ffd58a;
+  background: #3a2a10; color: #ffe9bf; font: 600 0.92rem/1.1 Inter, sans-serif;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.6); animation: replyIn 0.3s ease-out;
+}
+.gesture-reply::after { /* cuánto queda para responder */
+  content: ''; position: absolute; left: 14px; right: 14px; bottom: 3px; height: 2px; border-radius: 2px;
+  background: #ffd58a; transform-origin: 0 0; animation: replyTime var(--ms) linear forwards;
+}
+.gesture-reply:hover, .gesture-reply:focus-visible { background: #5a4218; }
+@keyframes replyIn { from { opacity: 0; transform: translate(-50%, -20%) scale(0.8); } }
+@keyframes replyTime { to { transform: scaleX(0); } }
