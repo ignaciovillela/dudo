@@ -441,7 +441,7 @@ const DEFAULT_RULES = {
   turn_timeout_seconds: 0,
   allow_throwable_emojis: true,
   bot_chat_enabled: true,
-  allow_ghost_gavilan: false,
+  allow_ghost_gavilan: true,
   obligado_modes: ['ciego', 'indio'],
   initial_dice: 5,
 };
@@ -935,6 +935,7 @@ function closeAchievementsModal() {
 const AUDIO_STORAGE_KEY    = 'dudoMuted';
 const AUDIO_VOLUME_KEY     = 'dudoVolume';
 const RULES_STORAGE_KEY    = 'dudoRules';
+const RULES_STORAGE_VERSION = 2;
 const STATS_STORAGE_KEY    = 'dudoStats';
 const GAME_LOG_STORAGE_KEY = 'dudoGameLog_v1';
 const ANON_ID_KEY       = 'dudoAnonId';
@@ -951,13 +952,17 @@ const EMPTY_STATS = {
 };
 
 function saveRulesToStorage(rules) {
-  try { localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(rules)); } catch (_) {}
+  try { localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify({ ...rules, v: RULES_STORAGE_VERSION })); } catch (_) {}
 }
 
-function loadRulesFromStorage() {
+// `room`: reglas que ya tiene la sala, para lo que no esté guardado.
+function loadRulesFromStorage(room) {
   try {
-    const raw = localStorage.getItem(RULES_STORAGE_KEY);
-    return raw ? normalizeRules(JSON.parse(raw)) : null;
+    const saved = JSON.parse(localStorage.getItem(RULES_STORAGE_KEY));
+    if (!saved) return null;
+    // Hasta la v1 se guardaba «sin fantasma» aunque nadie lo hubiera elegido: manda la sala.
+    if (!saved.v) delete saved.allow_ghost_gavilan;
+    return normalizeRules({ ...room, ...saved });
   } catch (_) { return null; }
 }
 
@@ -2121,7 +2126,7 @@ function onJoined(msg) {
     document.getElementById('btn-start').style.display = 'inline-flex';
     updateStartButton();
     // Restaurar reglas guardadas en localStorage y aplicarlas a la sala
-    const saved = loadRulesFromStorage();
+    const saved = loadRulesFromStorage(S.rules);
     if (saved) {
       S.rules = saved;
       send({ type: 'set_rules', rules: S.rules });

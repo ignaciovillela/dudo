@@ -331,3 +331,18 @@ def test_reconnecting_while_choosing_asks_again_only_to_that_player(manager):  #
     run(join)
     assert back.of_type("obligado_choose")
     assert not ws["b"].of_type("obligado_choose")
+
+
+@pytest.mark.parametrize("saved, expected", [(True, True), (False, False), (None, False)])
+def test_saved_rooms_keep_their_ghost_rule(manager, saved, expected):  # noqa: F811
+    """Las salas nuevas traen el fantasma encendido; las guardadas, lo que tenían."""
+    game, _ = seat(manager, {"a": [2, 3], "b": [4, 5]}, current="a")
+    assert type(game.rules)().allow_ghost_gavilan is True
+    state = json.loads(json.dumps(manager._serialize_room_state("test")))
+    if saved is None:  # guardada antes de que existiera la regla
+        del state["game"]["rules"]["allow_ghost_gavilan"]
+    else:
+        state["game"]["rules"]["allow_ghost_gavilan"] = saved
+    other = GameManager()
+    other._restore_room_from_state("test", state)
+    assert other.games["test"].rules.allow_ghost_gavilan is expected
