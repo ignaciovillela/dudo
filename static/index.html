@@ -224,6 +224,9 @@
               <button id="btn-share-room" class="btn btn-sm btn-share" type="button" onclick="shareRoom()" title="Compartir invitación" style="display:none">
                 <i class="fa-solid fa-share-nodes" aria-hidden="true"></i><span>Compartir</span>
               </button>
+              <button class="btn btn-sm btn-share" type="button" onclick="openQrModal()" title="Mostrar un código QR para entrar a la sala">
+                <i class="fa-solid fa-qrcode" aria-hidden="true"></i><span>QR</span>
+              </button>
             </div>
             <span class="lp-share-hint">Invita a tus amigos con el enlace o dándoles el código.</span>
           </div>
@@ -616,6 +619,15 @@
       <div id="tut-dots" class="tut-dots"></div>
       <button id="tut-next" class="btn btn-gold" type="button" onclick="tutorialGo(1)"></button>
     </div>
+  </div>
+</div>
+
+<div id="qr-modal" class="stats-modal" style="display:none" onclick="if (event.target === this) closeQrModal()">
+  <div class="stats-box qr-box" role="dialog" aria-modal="true" aria-labelledby="qr-title">
+    <h2 id="qr-title">Entrar con la cámara</h2>
+    <canvas id="qr-canvas" class="qr-canvas" role="img" aria-label="Código QR para entrar a la sala"></canvas>
+    <p>Sala <strong id="qr-room"></strong></p>
+    <button class="btn btn-gold" type="button" onclick="closeQrModal()">Cerrar</button>
   </div>
 </div>
 

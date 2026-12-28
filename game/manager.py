@@ -2222,7 +2222,18 @@ class GameManager:
             "has_first_action": game.current_bid is not None or game.last_paso is not None,
             "turn_timeout_seconds": remaining,
             "obligado": game.obligado.to_dict() if game.obligado else None,
+            "last_moves": self._last_moves(game),
         }
+
+    @staticmethod
+    def _last_moves(game: Game) -> dict:
+        """Lo último que hizo cada uno en esta ronda: su apuesta, o None si pasó."""
+        moves = {b.player_id: {"quantity": b.quantity, "face": b.face} for b in game.bid_history}
+        for pid in game.passed_players:
+            moves.setdefault(pid, None)
+        if game.last_paso:
+            moves[game.last_paso["player_id"]] = None
+        return moves
 
     def _spectator_state_payload(self, game: Game) -> dict:
         players_dict = {pid: p.to_public_dict() for pid, p in game.players.items()}

@@ -16,6 +16,21 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.10.0] - 2026-12-28
+
+### Added
+- La última jugada de cada rival en la ronda queda a la vista: en 3D, en una chapa sobre su propio cacho (la de la apuesta vigente brilla); en 2D, al pie de su carta. El mensaje `turn` trae `last_moves`, así que también la ven quienes recargan o entran a mirar.
+- **QR** para entrar a la sala con la cámara, junto a «Copiar enlace» (`static/qr.js`, sin dependencias, se carga solo al abrirlo).
+
+### Changed
+- En escritorio, la sala usa más ancho que la presentación.
+
+### Fixed
+- En la sala, el mensaje de quién falta se desarmaba en columnas.
+- Los avisos de la sala quedaban flotando sobre la partida recién empezada.
+- Al mirar una partida en el celular, el «¡DUDO!» de los de arriba quedaba bajo los botones.
+- Al destapar los dados, las pintas y cantidades seguían viéndose disponibles.
+
 ## [0.9.0] - 2026-12-28
 
 ### Added
