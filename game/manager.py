@@ -44,7 +44,7 @@ _FAST_DELAY_FACTOR = 0.12
 
 # Mensajes con frecuencia limitada (RATE_LIMIT_MS). Los de lobby (ready, start, reglas…)
 # quedan fuera: el cliente envía varios seguidos, por ejemplo al aceptar la revancha.
-_CHAT_MESSAGES = frozenset({"emoji", "quick_chat", "audio_clip", "rename"})
+_CHAT_MESSAGES = frozenset({"emoji", "quick_chat", "audio_clip", "rename", "dice_set"})
 _PLAY_MESSAGES = frozenset({"bid", "paso", "dudo", "calzo", "direction"})
 
 # ---------------------------------------------------------------------------
@@ -75,6 +75,9 @@ ALLOWED_EMOJIS: frozenset[str] = frozenset(
 )
 ALLOWED_AVATARS: frozenset[str] = frozenset(
     item["emoji"] for item in json.loads((_STATIC / "avatars.json").read_text(encoding="utf-8"))
+)
+DICE_SETS: tuple[str, ...] = tuple(
+    item["id"] for item in json.loads((_STATIC / "dice-sets.json").read_text(encoding="utf-8"))
 )
 
 
@@ -139,6 +142,7 @@ class GameManager:
                 "id": p.id,
                 "name": p.name,
                 "avatar": p.avatar,
+                "dice_set": p.dice_set,
                 "dice": p.dice,
                 "dice_count": p.dice_count,
                 "connected": p.connected,
@@ -193,6 +197,7 @@ class GameManager:
                 id=pd["id"],
                 name=pd["name"],
                 avatar=pd["avatar"],
+                dice_set=self._normalize_dice_set(pd.get("dice_set")),
                 dice=list(pd["dice"]),
                 dice_count=pd["dice_count"],
                 connected=pd["connected"],
@@ -478,6 +483,7 @@ class GameManager:
             "leave":     self._h_leave,
             "reorder":   self._h_reorder,
             "rename":    self._h_rename,
+            "dice_set":  self._h_dice_set,
             "add_bot":   self._h_add_bot,
             "remove_bot": self._h_remove_bot,
             "become_spectator": self._h_become_spectator,
@@ -516,6 +522,9 @@ class GameManager:
             return value
         return "🎲"
 
+    @staticmethod
+    def _normalize_dice_set(value) -> str:
+        return value if isinstance(value, str) and value in DICE_SETS else DICE_SETS[0]
 
     def _track_anon_id(self, room_id: str, player_id: str, anon_id: str | None) -> None:
         normalized = normalize_anon_id(anon_id)
@@ -743,7 +752,8 @@ class GameManager:
 
         name = _clean_name(msg.get("name"), f"Jugador {len(game.players) + 1}")
         avatar = self._normalize_avatar(msg.get("avatar"))
-        player = Player(id=player_id, name=name, avatar=avatar, anon_id=anon_id)
+        player = Player(id=player_id, name=name, avatar=avatar, anon_id=anon_id,
+                        dice_set=self._normalize_dice_set(msg.get("dice_set")))
         game.players[player_id] = player
         game.player_order.append(player_id)
         if room_id not in self.hosts or self.hosts[room_id] not in game.players:
@@ -795,6 +805,17 @@ class GameManager:
             "player_id": player_id,
             "name": new_name,
             "avatar": new_avatar,
+        })
+        await self._persist_room_state(room_id)
+
+    async def _h_dice_set(self, room_id, player_id, game, msg):
+        """Cambia la apariencia de su cacho y sus dados, en la sala o en plena partida."""
+        player = game.players.get(player_id)
+        if not player:
+            return
+        player.dice_set = self._normalize_dice_set(msg.get("dice_set"))
+        await self._broadcast(room_id, {
+            "type": "player_dice_set", "player_id": player_id, "dice_set": player.dice_set,
         })
         await self._persist_room_state(room_id)
 
@@ -1056,6 +1077,7 @@ class GameManager:
             id=player_id,
             name=spectator_name,
             avatar=self._normalize_avatar(msg.get("avatar")),
+            dice_set=self._normalize_dice_set(msg.get("dice_set")),
             anon_id=self._anon_for(room_id, player_id, game),
         )
         game.players[player_id] = player

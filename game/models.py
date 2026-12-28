@@ -22,6 +22,7 @@ class Player:
     id: str
     name: str
     avatar: str = "🎲"
+    dice_set: str = "clasico"  # apariencia de su cacho y sus dados (static/dice-sets.json)
     dice: list = field(default_factory=list)
     dice_count: int = 5
     connected: bool = True
@@ -36,6 +37,7 @@ class Player:
             "id": self.id,
             "name": self.name,
             "avatar": self.avatar,
+            "dice_set": self.dice_set,
             "dice_count": self.dice_count,
             "connected": self.connected,
             "ready": self.ready,

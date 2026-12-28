@@ -93,17 +93,18 @@
     ctx.closePath();
   }
 
-  function paintDieFace(value, match) {
+  const CLASSIC = { die: ['#fffdf8', '#ece6db', '#cfc6b6'], pip: '#1c2b3a', cup: ['#7a4a26', '#4d2b15'] };
+  function paintDieFace(value, match, set = CLASSIC) {
     const S = 128;
     const c = makeCanvas(S, TEX_SCALE);
     const ctx = c.getContext('2d');
     ctx.scale(TEX_SCALE, TEX_SCALE);
     // Borde más oscuro: simula el canto redondeado del dado.
-    ctx.fillStyle = '#cfc6b6';
+    ctx.fillStyle = set.die[2];
     ctx.fillRect(0, 0, S, S);
     const g = ctx.createLinearGradient(0, 0, S, S);
-    g.addColorStop(0, '#fffdf8');
-    g.addColorStop(1, '#ece6db');
+    g.addColorStop(0, set.die[0]);
+    g.addColorStop(1, set.die[1]);
     ctx.fillStyle = g;
     roundRect(ctx, 5, 5, S - 10, S - 10, 22);
     ctx.fill();
@@ -130,7 +131,7 @@
       } else {
         ctx.shadowColor = 'transparent';
         ctx.shadowBlur = 0;
-        ctx.fillStyle = '#1c2b3a';
+        ctx.fillStyle = set.pip;
       }
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -139,15 +140,13 @@
     return c;
   }
 
-  function paintFelt() {
+  const GREEN_FELT = ['#2e8a52', '#226b40', '#18532f', '#123f24'];
+  function paintFelt(colors) {
     const S = 1024;
     const c = makeCanvas(S);
     const ctx = c.getContext('2d');
     const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-    g.addColorStop(0, '#2e8a52');
-    g.addColorStop(0.45, '#226b40');
-    g.addColorStop(0.85, '#18532f');
-    g.addColorStop(1, '#123f24');
+    [0, 0.45, 0.85, 1].forEach((at, i) => g.addColorStop(at, colors[i]));
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, S, S);
     // Grano del paño.
@@ -184,15 +183,15 @@
     ctx.drawImage(paintDieFace(move.face, false), 142, 20, 88, 88);
   }
 
-  function paintLeather() {
+  function paintLeather([light, dark]) {
     const W = 256, H = 128;
     const c = document.createElement('canvas');
     c.width = W * TEX_SCALE; c.height = H * TEX_SCALE;
     const ctx = c.getContext('2d');
     ctx.scale(TEX_SCALE, TEX_SCALE);
     const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#7a4a26');
-    g.addColorStop(1, '#4d2b15');
+    g.addColorStop(0, light);
+    g.addColorStop(1, dark);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
     for (let i = 0; i < 900; i++) {
@@ -410,11 +409,11 @@
         t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
         return t;
       };
-      const faceMats = (match, lost) => {
+      const faceMats = (match, lost, set) => {
         const byValue = {};
         for (let v = 1; v <= 6; v++) {
           byValue[v] = new T.MeshPhongMaterial({
-            map: tex(paintDieFace(v, match)),
+            map: tex(paintDieFace(v, match, set)),
             shininess: 40,
             specular: 0x333333,
             emissive: match ? 0x2a1c00 : 0x000000,
@@ -429,10 +428,10 @@
         dieLost: faceMats(false, true),
         dieGhost: null, dieGhostMatch: null, dieLosing: null, dieGained: null, // variantes, abajo
         dieHidden: Array(6).fill(new T.MeshPhongMaterial({ map: tex(paintDieFace(0, false)), shininess: 40, specular: 0x333333 })),
-        felt: new T.MeshLambertMaterial({ map: tex(paintFelt()) }),
+        felt: new T.MeshLambertMaterial({ map: tex(paintFelt(Table3D.feltColors)) }),
         wood: new T.MeshPhongMaterial({ color: 0x3d2413, shininess: 30, specular: 0x221100 }),
         gold: new T.MeshPhongMaterial({ color: 0xe8b86d, shininess: 60, specular: 0x665533 }),
-        leather: new T.MeshLambertMaterial({ map: tex(paintLeather()), side: T.DoubleSide }),
+        leather: new T.MeshLambertMaterial({ map: tex(paintLeather(CLASSIC.cup)), side: T.DoubleSide }),
         blob: new T.MeshBasicMaterial({ map: tex(paintBlob()), transparent: true, depthWrite: false }),
       };
       const variant = (mats, props) => {
@@ -447,6 +446,27 @@
       this.mats.dieGhostMatch = variant(this.mats.dieMatch, { transparent: true, opacity: 0.5 });
       this.mats.dieLosing = variant(this.mats.die, { color: 0xff6a58, emissive: 0x6b0f08 });
       this.mats.dieGained = variant(this.mats.die, { color: 0x86f0a8, emissive: 0x0c4a20 });
+      // Juegos de cada persona: se pintan la primera vez que alguien los usa.
+      const looks = new Map();
+      this.look = (id) => {
+        const set = id && id !== 'clasico' ? Table3D.diceSets.find((s) => s.id === id) : null;
+        if (!set) return this.mats;
+        if (!looks.has(id)) {
+          const die = faceMats(false, false, set), dieMatch = faceMats(true, false, set);
+          looks.set(id, {
+            die, dieMatch,
+            dieGhost: variant(die, { transparent: true, opacity: 0.38 }),
+            dieGhostMatch: variant(dieMatch, { transparent: true, opacity: 0.5 }),
+            leather: new T.MeshLambertMaterial({ map: tex(paintLeather(set.cup)), side: T.DoubleSide }),
+          });
+        }
+        return looks.get(id);
+      };
+      this.setFelt = (colors) => {
+        this.mats.felt.map.dispose();
+        this.mats.felt.map = tex(paintFelt(colors));
+        this.requestRender();
+      };
       this.geo = {
         die: new T.BoxGeometry(1, 1, 1),
         blob: new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
@@ -596,8 +616,9 @@
     _setDieMatch(die, face) {
       const v = die.userData.value;
       const match = isMatch(v, face, this.acesWild), gone = die.userData.gone;
+      const look = this.look(die.userData.set);
       die.userData.mesh.material = !v ? this.mats.dieHidden
-        : match ? (gone ? this.mats.dieGhostMatch : this.mats.dieMatch) : (gone ? this.mats.dieGhost : this.mats.die);
+        : match ? (gone ? look.dieGhostMatch : look.dieMatch) : (gone ? look.dieGhost : look.die);
     }
 
     _makeSeat() {
@@ -1045,6 +1066,7 @@
         s.group.position.set(zone.x, 0, zone.z);
 
         s.hasCup = hasCup;
+        s.cup.material = this.look(seat.set).leather;
         s.count = seat.revealed?.length || seat.diceCount;
         s.cupPivot.visible = s.shadow.visible = hasCup;
         // Los perdidos quedan siempre a la vista, al lado del cacho.
@@ -1069,6 +1091,7 @@
         }
         for (const d of s.dice) {
           if (snap.phase !== 'reveal') d.userData.gone = false;
+          d.userData.set = seat.set;
           this._setDieMatch(d, face);
         }
         this._moveDie(s, s);
@@ -1118,6 +1141,7 @@
       }
       for (const d of this.myDice) {
         if (snap.phase !== 'reveal') d.userData.gone = false;
+        d.userData.set = snap.mySet;
         this._setDieMatch(d, face);
       }
 
@@ -1425,6 +1449,45 @@
       if (!a || !b) return;
       this.label.position.set(a.x, 0.006, a.z);
       this.label.scale.setScalar(a.distanceTo(b));
+    }
+
+    // ── Celebración ──
+    // Los dados de quien gana saltan y sale papel picado desde su puesto. `pid` null: yo.
+    celebrate(pid) {
+      const L = this.layout, seat = pid ? this.seats.get(pid) : null;
+      if (reduceMotion || !L || (pid && !seat)) return;
+      const T = this.T;
+      const dice = seat ? seat.dice : this.myDice;
+      const size = L.die, x = seat ? seat.group.position.x : 0, z = seat ? seat.group.position.z : L.myZ;
+      dice.forEach((d, i) => {
+        const mesh = d.userData.mesh, base = mesh.position.y;
+        this._tween(1500, i * 90, (t) => {
+          mesh.position.y = base + Math.abs(Math.sin(t * Math.PI * 3)) * (1 - t) * size * 1.1;
+        }, () => { mesh.position.y = base; });
+      });
+      const geo = new T.PlaneGeometry(size * 0.34, size * 0.2);
+      const mats = [0xffd58a, 0xfff6e0, 0xe8b86d, 0x7ee2a8].map((color) =>
+        new T.MeshBasicMaterial({ color, side: T.DoubleSide, transparent: true }));
+      const bits = Array.from({ length: 72 }, (_, i) => {
+        const mesh = new T.Mesh(geo, mats[i % mats.length]);
+        const a = Math.random() * Math.PI * 2, r = size * (1 + Math.random() * 4.2);
+        mesh.userData = { dx: Math.cos(a) * r, dz: Math.sin(a) * r, up: size * (3 + Math.random() * 4), spin: 4 + Math.random() * 9, late: Math.random() * 0.12 };
+        this.scene.add(mesh);
+        return mesh;
+      });
+      this._tween(2300, 0, (p) => {
+        for (const m of bits) {
+          const u = m.userData, t = Math.max(0, Math.min(1, (p - u.late) / (1 - u.late)));
+          const out = 1 - (1 - t) * (1 - t);
+          m.position.set(x + u.dx * out, size * 0.6 + u.up * 4 * t * (1 - t) - size * 0.5 * t, z + u.dz * out);
+          m.rotation.set(t * u.spin, t * u.spin * 0.7, t * u.spin * 0.4);
+        }
+        for (const m of mats) m.opacity = Math.min(1, (1 - p) * 4);
+      }, () => {
+        for (const m of bits) this.scene.remove(m);
+        for (const m of mats) m.dispose();
+        geo.dispose();
+      });
     }
 
     // ── Emojis lanzados ──
@@ -1891,6 +1954,21 @@
     showDirection(clockwise) { return this.isActive() && this._scene.showDirection(clockwise); },
 
     showsLabel() { return this.isActive() && !!this._scene.label?.visible; },
+
+    celebrate(pid) { if (this.isActive()) this._scene.celebrate(pid); },
+
+    feltColors: GREEN_FELT,
+    setFelt(colors) {
+      if (colors === this.feltColors) return;
+      this.feltColors = colors;
+      if (this.isActive()) this._scene.setFelt(colors);
+    },
+
+    diceSets: [],
+    setDiceSets(sets) {
+      this.diceSets = sets;
+      if (this.isActive() && this._pending) this._scene.sync(this._pending, { instant: true });
+    },
 
     warmEmojis(list) { if (this.isActive()) this._scene.warmEmojis(list); },
 

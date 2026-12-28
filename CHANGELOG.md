@@ -16,6 +16,19 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.11.0] - 2026-12-28
+
+### Added
+- **Mi mesa**: cada persona elige su cacho y sus dados entre seis juegos, y los ve toda la mesa (en 3D y en 2D): así se reconoce de quién es cada dado. Se elige también el color del paño 3D, que solo ve uno. Tres juegos y dos paños están libres desde el comienzo; el resto se desbloquea por nivel. Los juegos están en `static/dice-sets.json`; mensaje nuevo `dice_set`. Los dados perdidos siguen rojos en todos los juegos.
+- Al terminar la partida, los dados de quien gana saltan y sale papel picado desde su puesto (mesa 3D).
+
+### Changed
+- Quien mira ve a quién le toca, y su chat rápido ya no se ve apagado.
+- El registro dice «Había 2, se apostó 4 cuadras» en vez de «Solo 2/4 Cuadras».
+
+### Fixed
+- En pantallas de 320 px, el inicio y la sala se salían por la derecha.
+
 ## [0.10.0] - 2026-12-28
 
 ### Added
