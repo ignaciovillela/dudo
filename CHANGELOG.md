@@ -16,6 +16,25 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.8.0] - 2026-12-28
+
+### Added
+- En la mesa 3D se ve quién pierde y quién recupera un dado: el perdido enrojece, se levanta de entre los del jugador y cae en su montoncito; el recuperado sale verde y vuelve. Queda la marca del que se fue, para poder contar.
+- «−1» o «+1» junto al nombre, en 2D y 3D, mientras se muestra el resultado.
+
+### Changed
+- Los emojis lanzados tienen su propio canvas: la mesa ya no se dibuja de nuevo en cada cuadro ni se copia una imagen a otra. Se preparan en ratos libres y, si el equipo no da abasto, bajan de resolución.
+- 💤 son tres zetas de bloque, y los emojis de trazo fino tienen un grosor mínimo.
+- Sin desenfoque detrás de nombres y apuesta en la mesa 3D: se rehacía con cada cuadro.
+
+### Fixed
+- El dado que perdías tú recién aparecía fuera al empezar la ronda siguiente.
+- El «¡Dudo!» del jugador de arriba tapaba su nombre, y su globo de chat quedaba fuera de la pantalla.
+- El globo de chat tapaba el «¡Dudo!» del mismo jugador.
+- Con el teléfono horizontal, los avisos tapaban el resultado.
+- Probabilidades como «0.00%» o un «100%» que no era seguro: ahora «<0.1%» y «>99%».
+- Un aviso de la última ronda quedaba sobre la pantalla final.
+
 ## [0.7.0] - 2026-12-28
 
 ### Added

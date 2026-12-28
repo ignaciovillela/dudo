@@ -309,6 +309,8 @@
 
   // ── Escena ───────────────────────────────────────────────────────────────
   const CUP_DOWN_MS = 380;
+  // Un dado perdido espera a que se vean los dados antes de salir.
+  const LEAVE_DELAY_MS = 900, LOSE_MS = 1300, RETURN_MS = 2200;
   // Lanzamiento de un emoji: vuelo, rebote en el cacho, bote en el paño, pausa y salida.
   // Cómo cae cada uno: `bounce`, alto del último bote; `splat`, cuánto se aplasta.
   const THROW_STYLE = { '⚽': { bounce: 1.1, settle: 340 }, '💩': { bounce: 0, splat: 0.55 }, '🎲': { bounce: 0.6 } };
@@ -402,6 +404,7 @@
         die: faceMats(false),
         dieMatch: faceMats(true),
         dieLost: faceMats(false, true),
+        dieGhost: null, dieGhostMatch: null, dieLosing: null, dieGained: null, // variantes, abajo
         dieHidden: Array(6).fill(new T.MeshPhongMaterial({ map: tex(paintDieFace(0, false)), shininess: 40, specular: 0x333333 })),
         felt: new T.MeshLambertMaterial({ map: tex(paintFelt()) }),
         wood: new T.MeshPhongMaterial({ color: 0x3d2413, shininess: 30, specular: 0x221100 }),
@@ -409,6 +412,18 @@
         leather: new T.MeshLambertMaterial({ map: tex(paintLeather()), side: T.DoubleSide }),
         blob: new T.MeshBasicMaterial({ map: tex(paintBlob()), transparent: true, depthWrite: false }),
       };
+      const variant = (mats, props) => {
+        const made = new Map(); // cada cara se repite: un material por valor
+        return mats.map((m) => {
+          if (!made.has(m)) { const c = m.clone(); c.setValues(props); made.set(m, c); }
+          return made.get(m);
+        });
+      };
+      // El hueco que deja un dado que se va: se sigue leyendo, para poder contar.
+      this.mats.dieGhost = variant(this.mats.die, { transparent: true, opacity: 0.38 });
+      this.mats.dieGhostMatch = variant(this.mats.dieMatch, { transparent: true, opacity: 0.5 });
+      this.mats.dieLosing = variant(this.mats.die, { color: 0xff6a58, emissive: 0x6b0f08 });
+      this.mats.dieGained = variant(this.mats.die, { color: 0x86f0a8, emissive: 0x0c4a20 });
       this.geo = {
         die: new T.BoxGeometry(1, 1, 1),
         blob: new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
@@ -447,6 +462,7 @@
       this.W = W;
       this.H = H;
       this.renderer.setSize(W, H, false);
+      this._sizeEmojis();
       this.camera.aspect = W / H;
       // En pantallas angostas la cámara mira más desde arriba para que la mesa no se aplaste.
       // En celulares, casi desde arriba: lo que importa es leer la cara superior de cada dado.
@@ -556,8 +572,9 @@
 
     _setDieMatch(die, face) {
       const v = die.userData.value;
+      const match = isMatch(v, face, this.acesWild), gone = die.userData.gone;
       die.userData.mesh.material = !v ? this.mats.dieHidden
-        : isMatch(v, face, this.acesWild) ? this.mats.dieMatch : this.mats.die;
+        : match ? (gone ? this.mats.dieGhostMatch : this.mats.dieMatch) : (gone ? this.mats.dieGhost : this.mats.die);
     }
 
     _makeSeat() {
@@ -720,8 +737,26 @@
 
     // Dados perdidos: apagados, sueltos sobre el paño fuera del cacho.
     // Quedan armados como los míos, al lado derecho; a los de los rivales los ubica _planLost.
-    _setLostDice(holder, count, size) {
-      if (holder.lost.length !== count) {
+    // `move`: uno cambió recién, así que se ve salir o volver (lo anima _moveDie).
+    _setLostDice(holder, count, size, move = false) {
+      if (move) {
+        const before = holder.lost.map((d) => this._poseOf(d));
+        if (count > holder.lost.length) {
+          const d = this._makeDie(1, size, PILE_YAW[count - 1]);
+          d.userData.mesh.material = this.mats.dieLost;
+          d.userData.mesh.visible = d.userData.shadow.visible = false;
+          holder.lostGroup.add(d);
+          holder.lost.push(d);
+          holder.moving = { die: d };
+        } else {
+          const d = holder.lost.pop();
+          const pose = this._poseOf(d);
+          holder.lostGroup.remove(d);
+          holder.moving = { die: d, from: pose };
+        }
+        // Los demás se corren para hacerle lugar, en vez de saltar.
+        holder.lost.forEach((d, i) => { if (before[i]) this._slide(d, before[i]); });
+      } else if (holder.lost.length !== count) {
         for (const d of holder.lost) holder.lostGroup.remove(d);
         holder.lost = Array.from({ length: count }, (_, i) => {
           const d = this._makeDie(1 + ((i * 3 + 2) % 6), size, PILE_YAW[i]);
@@ -731,12 +766,168 @@
         });
       }
       holder.lost.forEach((d, i) => {
+        d.userData.lostSize = size;
         d.userData.mesh.scale.setScalar(size);
         d.userData.mesh.position.y = size / 2;
         d.userData.shadow.scale.setScalar(size * 1.7);
         const [x, z] = PILES[count][i];
         d.position.set(x * size * PILE_GAP, 0, z * size * PILE_GAP);
       });
+    }
+
+    _poseOf(d) {
+      const at = d.getWorldPosition(new this.T.Vector3());
+      return { at, yaw: d.rotation.y };
+    }
+
+    // Dibuja el dado en `at` (punto de la mesa) aunque su lugar sea otro: así las animaciones
+    // siguen bien aunque el montoncito se reacomode a mitad de camino.
+    _drawAt(d, at) {
+      const { mesh, shadow } = d.userData;
+      d.updateWorldMatrix(true, false);
+      const p = d.worldToLocal(at.clone());
+      mesh.position.copy(p);
+      shadow.position.set(p.x, 0.002, p.z);
+    }
+
+    _slide(d, from) {
+      const { mesh } = d.userData;
+      const base = d.userData.base ||= mesh.quaternion.clone();
+      const id = d.userData.slideId = (d.userData.slideId || 0) + 1;
+      const up = new this.T.Vector3(0, 1, 0), turn = new this.T.Quaternion(), at = new this.T.Vector3();
+      this._tween(360, 0, (t) => {
+        if (d.userData.slideId !== id || !d.parent) return;
+        const k = easeInOutQuad(t);
+        d.getWorldPosition(at).lerp(from.at, 1 - k);
+        at.y = mesh.scale.x / 2;
+        this._drawAt(d, at);
+        const yaw = Math.atan2(Math.sin(from.yaw - d.rotation.y), Math.cos(from.yaw - d.rotation.y));
+        mesh.quaternion.copy(base).premultiply(turn.setFromAxisAngle(up, yaw * (1 - k)));
+      });
+    }
+
+    // ── Un dado que se pierde o se recupera ──
+    // Perdido: el dado enrojece, se levanta de entre los del jugador y cae en su montoncito.
+    // Recuperado: sale verde del montoncito y vuelve con los que le quedan.
+    _moveDie(holder, seat) {
+      const move = holder.moving;
+      holder.moving = null;
+      if (move) (move.from ? this._returnDie : this._loseDie).call(this, move.die, seat, move.from);
+    }
+
+    _loseDie(d, seat) {
+      const T = this.T;
+      const { mesh, shadow } = d.userData;
+      const up = new T.Vector3(), from = new T.Vector3(), to = new T.Vector3(), at = new T.Vector3();
+      const startQ = new T.Quaternion(), endQ = new T.Quaternion(), spin = new T.Quaternion(), axis = new T.Vector3();
+      let size0 = 0;
+      const begin = () => {
+        const dice = seat ? seat.dice : this.myDice;
+        // Mejor uno que no cuente para la apuesta: así los que suman siguen a la vista.
+        const src = [...dice].reverse().find((q) => !isMatch(q.userData.value, this.matchFace, this.acesWild)) || dice[dice.length - 1];
+        const value = src?.userData.value || 1;
+        d.userData.value = value;
+        d.userData.base = endQ.copy(this._faceUpQuat(value, 0.08)).clone();
+        d.updateWorldMatrix(true, false);
+        d.getWorldQuaternion(startQ).invert();
+        if (src) {
+          src.userData.mesh.getWorldPosition(from);
+          startQ.multiply(src.userData.mesh.getWorldQuaternion(spin));
+          size0 = src.userData.mesh.scale.x;
+          src.userData.gone = true;
+          this._setDieMatch(src, this.matchFace);
+        } else {
+          (seat ? from.copy(seat.group.position) : from.set(0, 0, this.layout.myZ)).setY(this.layout.die / 2);
+          startQ.copy(endQ);
+          size0 = mesh.scale.x;
+        }
+        mesh.material = this.mats.dieLosing;
+        mesh.visible = shadow.visible = true;
+        d.getWorldPosition(to);
+        axis.set(to.z - from.z, 0, from.x - to.x);
+        if (axis.length() < 0.001) axis.set(1, 0, 0);
+        axis.normalize();
+      };
+      this._tween(LOSE_MS, LEAVE_DELAY_MS, (p) => {
+        if (!d.parent) return;
+        if (!size0) begin();
+        const size1 = this._lostSizeOf(d);
+        const rise = size0 * 1.5;
+        let size;
+        if (p < 0.34) {
+          // Se levanta temblando: aquí se ve de quién es.
+          const t = p / 0.34;
+          at.copy(from);
+          at.x += Math.sin(t * Math.PI * 8) * size0 * 0.07 * (1 - t);
+          at.y += rise * easeOutCubic(t);
+          mesh.quaternion.copy(startQ);
+          size = size0 * (1 + 0.18 * easeOutCubic(t));
+        } else {
+          const t = Math.min(1, (p - 0.34) / 0.52);
+          d.getWorldPosition(to);
+          const k = easeInOutQuad(t);
+          at.copy(from).lerp(to, k);
+          size = size0 * 1.18 + (size1 - size0 * 1.18) * k;
+          at.y = (from.y + rise) * (1 - t * t) + size1 / 2 * t * t + size0 * 1.1 * Math.sin(t * Math.PI);
+          mesh.quaternion.copy(startQ).slerp(endQ, k).premultiply(spin.setFromAxisAngle(axis, k * Math.PI * 2));
+          // Un botecito al caer.
+          if (t >= 1) at.y = size1 / 2 + size1 * 0.35 * Math.sin(Math.min(1, (p - 0.86) / 0.14) * Math.PI);
+        }
+        mesh.scale.setScalar(size);
+        this._drawAt(d, at);
+        shadow.scale.setScalar(size * 1.7);
+      }, () => {
+        const size = this._lostSizeOf(d);
+        mesh.material = this.mats.dieLost;
+        mesh.scale.setScalar(size);
+        mesh.position.set(0, size / 2, 0);
+        mesh.quaternion.copy(endQ);
+        shadow.position.set(0, 0.002, 0);
+        shadow.scale.setScalar(size * 1.7);
+      });
+    }
+
+    _lostSizeOf(d) { return d.userData.lostSize || d.userData.size; }
+
+    _returnDie(d, seat, from) {
+      const { mesh, shadow } = d.userData;
+      const size0 = this._lostSizeOf(d);
+      const T = this.T, to = new T.Vector3(), at = new T.Vector3(), spin = new T.Quaternion(), up = new T.Vector3(0, 1, 0);
+      const base = mesh.quaternion.clone().premultiply(spin.setFromAxisAngle(up, d.rotation.y));
+      d.rotation.y = 0;
+      const start = from.at.clone().setY(size0 / 2);
+      d.position.set(0, 0, 0);
+      mesh.material = this.mats.dieGained;
+      this.scene.add(d);
+      this._tween(RETURN_MS, 120, (p) => {
+        const size1 = seat ? seat.dieSize : this.layout.die;
+        if (seat) to.copy(seat.group.position); else to.set(0, 0, this.layout.myZ);
+        to.y = size1 * 2.1;
+        let size;
+        if (p < 0.4) {
+          // Espera brillando sobre el montoncito mientras se destapan los dados.
+          const t = p / 0.4;
+          at.copy(start);
+          at.y += size0 * (1.6 * easeOutCubic(Math.min(1, t * 2)) + 0.12 * Math.sin(t * Math.PI * 4));
+          size = size0 * (1 + 0.35 * easeOutCubic(t));
+        } else {
+          const t = Math.min(1, (p - 0.4) / 0.34);
+          const k = easeInOutQuad(t);
+          at.copy(start).setY(start.y + size0 * 1.6).lerp(to, k);
+          at.y += size1 * 1.2 * Math.sin(t * Math.PI);
+          size = size0 * 1.35 + (size1 * 1.15 - size0 * 1.35) * k;
+          if (p > 0.84) {
+            const out = (p - 0.84) / 0.16;
+            at.y -= size1 * 1.4 * out * out;
+            size *= Math.max(0.001, 1 - out * out);
+          }
+        }
+        mesh.position.copy(at);
+        mesh.scale.setScalar(size);
+        mesh.quaternion.copy(base).premultiply(spin.setFromAxisAngle(up, p * Math.PI * 4));
+        shadow.position.set(at.x, 0.002, at.z);
+        shadow.scale.setScalar(size * 1.5);
+      }, () => this.scene.remove(d));
     }
 
     // Dados en filas ordenadas (columna, fila), centradas en el origen: se leen y se cuentan
@@ -768,6 +959,8 @@
       this.matchFace = face;
       this.acesWild = snap.acesWild !== false;
 
+      // Solo al destapar se gana o se pierde un dado; en otro momento es ponerse al día.
+      const canMove = snap.phase === 'reveal' && !instant;
       const alive = new Set();
       snap.seats.forEach((seat, idx) => {
         const hasCup = seat.diceCount > 0 || !!seat.revealed?.length;
@@ -775,6 +968,7 @@
         if (!hasCup && !lostCount) return;
         alive.add(seat.pid);
         let s = this.seats.get(seat.pid);
+        const moved = canMove && !!s && Math.abs(lostCount - s.lost.length) === 1;
         if (!s) { s = this._makeSeat(); this.seats.set(seat.pid, s); }
 
         const zone = this._zoneOnTable(seat.zone);
@@ -787,7 +981,7 @@
         s.count = seat.revealed?.length || seat.diceCount;
         s.cupPivot.visible = s.shadow.visible = hasCup;
         // Los perdidos quedan siempre a la vista, al lado del cacho.
-        this._setLostDice(s, lostCount, size * 0.62);
+        this._setLostDice(s, lostCount, size * 0.62, moved);
         this._applyCup(s, s.liftT);
 
         const values = seat.revealed?.length ? seat.revealed : Array(seat.diceCount).fill(0);
@@ -806,7 +1000,11 @@
           }
           this._arrangeSeatDice(s);
         }
-        for (const d of s.dice) this._setDieMatch(d, face);
+        for (const d of s.dice) {
+          if (snap.phase !== 'reveal') d.userData.gone = false;
+          this._setDieMatch(d, face);
+        }
+        this._moveDie(s, s);
 
         // Se levanta en el reveal, y en el póker indio para mostrar lo que ves.
         const lift = !!seat.revealed?.length;
@@ -849,18 +1047,24 @@
         this._placeMyDice();
         if (opts.rollMine && !instant) this._rollMyDice();
       }
-      for (const d of this.myDice) this._setDieMatch(d, face);
+      for (const d of this.myDice) {
+        if (snap.phase !== 'reveal') d.userData.gone = false;
+        this._setDieMatch(d, face);
+      }
 
       // Mis dados perdidos, a la derecha de mi fila.
+      const hadMine = !!this.myLost;
       if (!this.myLost) {
         this.myLost = { lostGroup: new this.T.Group(), lost: [] };
         this.myGroup.add(this.myLost.lostGroup);
       }
       const myLost = snap.isSpectator ? 0 : Math.max(0, Math.min(6, snap.myLost || 0));
-      this._setLostDice(this.myLost, myLost, L.oppDie * 0.8);
+      this._setLostDice(this.myLost, myLost, L.oppDie * 0.8,
+        canMove && hadMine && Math.abs(myLost - this.myLost.lost.length) === 1);
       // Pegados a los que me quedan.
       const myHalf = mine.length ? Math.max(...this.myDice.map((d) => d.position.x)) + L.die * 0.55 : 0;
       this.myLost.lostGroup.position.set(myHalf + L.oppDie * 0.8, 0, L.myZ);
+      this._moveDie(this.myLost, null);
       this._planLost(snap);
     }
 
@@ -924,9 +1128,10 @@
     }
 
     // ── Animaciones ──
-    _tween(duration, delay, step, done) {
-      this.tweens.push({ start: performance.now() + delay, duration, step, done });
-      this.requestRender();
+    // `layer`: 'fx' si solo mueve emojis; entonces la mesa no se vuelve a dibujar.
+    _tween(duration, delay, step, done, layer = 'table') {
+      this.tweens.push({ start: performance.now() + delay, duration, step, done, layer });
+      this._wake();
     }
 
     // Cada dado entra desde el borde de la mesa del jugador, girando, y cae en su lugar.
@@ -1011,8 +1216,9 @@
     }
 
     // ── Emojis lanzados ──
-    // Van en una escena aparte que se copia a un canvas por encima de las cartas y la
-    // apuesta: en el de la mesa pasarían por detrás. La sombra sí va sobre el paño.
+    // Van en un canvas propio, por encima de las cartas y la apuesta, con su propio dibujante.
+    // Así la mesa no se vuelve a dibujar en cada cuadro ni hay que copiar una imagen a otra,
+    // que en los teléfonos bajaba mucho los cuadros por segundo.
     _emojiLayer() {
       const T = this.T;
       if (!this.fx) {
@@ -1021,16 +1227,124 @@
         const sun = new T.DirectionalLight(0xffffff, 1.8);
         sun.position.set(4, 12, 6);
         scene.add(sun);
-        const canvas = document.createElement('canvas');
+        let renderer;
+        try {
+          renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+        } catch {
+          this.fxFailed = true;
+          return null;
+        }
+        renderer.setClearColor(0x000000, 0);
+        const canvas = renderer.domElement;
         canvas.className = 'table3d-fx';
         canvas.setAttribute('aria-hidden', 'true');
-        this.fx = { scene, canvas, models: new Map(), live: 0 };
+        canvas.hidden = true;
+        // Sin este canvas los emojis siguen, en su versión 2D.
+        canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.fxFailed = true; canvas.hidden = true; });
+        // Se mueven rápido: en celulares no se nota que tengan menos resolución.
+        this.fx = { scene, canvas, renderer, models: new Map(), live: 0, slow: 0, lastAt: 0,
+          ratio: Math.min(window.devicePixelRatio || 1, isCompact() ? 1.5 : 2) };
+        this._sizeEmojis();
       }
       if (!this.fx.canvas.isConnected) this.host.append(this.fx.canvas);
       return this.fx;
     }
 
-    _emojiMesh(emoji) {
+    _sizeEmojis() {
+      if (!this.fx) return;
+      this.fx.renderer.setPixelRatio(this.fx.ratio);
+      this.fx.renderer.setSize(this.W, this.H, false);
+    }
+
+    // Deja listos los emojis de a uno, en ratos libres: prepararlos al lanzarlos daba un tirón.
+    warmEmojis(list) {
+      if (reduceMotion || this.warming) return;
+      this.warming = true;
+      const queue = [...list];
+      const idle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 4000 }) : (f) => setTimeout(f, 250);
+      const next = () => {
+        if (this.disposed || this.lost || this.fxFailed || !queue.length) return;
+        if (this.tweens.length || this.fx?.live) { setTimeout(() => idle(next), 400); return; }
+        const fx = this._emojiLayer();
+        if (!fx) return;
+        const mesh = this._emojiMesh(queue.shift());
+        // Un cuadro que nadie ve: sube la textura y compila el material.
+        fx.scene.add(mesh);
+        fx.renderer.render(fx.scene, this.camera);
+        fx.scene.remove(mesh);
+        fx.renderer.clear();
+        idle(next);
+      };
+      idle(next);
+    }
+
+    // Una figura cerrada: la cara de adelante y la de atrás, en una sola malla.
+    _emojiGeometry(canvas, n, least) {
+      const T = this.T;
+      const h = inflate(canvas, n);
+      const top = h.reduce((a, b) => Math.max(a, b), 0) || 1;
+      // Los de trazo fino no engordaban nada y de lado casi no se veían.
+      const depth = Math.max(0.62 * top, least / 2) / top;
+      const geo = new T.PlaneGeometry(1, 1, n, n);
+      const { position, uv } = geo.attributes;
+      const Attr = position.constructor;
+      const pos = [], uvs = [], index = [];
+      for (const sign of [1, -1]) {
+        for (let i = 0; i < position.count; i++) {
+          pos.push(position.getX(i), position.getY(i), sign * h[i] * depth);
+          uvs.push(uv.getX(i), uv.getY(i));
+        }
+      }
+      const front = geo.index.array;
+      for (const i of front) index.push(i);
+      for (let i = 0; i < front.length; i += 3) index.push(front[i] + position.count, front[i + 2] + position.count, front[i + 1] + position.count);
+      geo.setAttribute('position', new Attr(pos, 3));
+      geo.setAttribute('uv', new Attr(uvs, 2));
+      geo.setIndex(index);
+      geo.computeVertexNormals();
+      return { geo, thick: top * depth * 2 };
+    }
+
+    // 💤: tres zetas de bloque. Las del sistema son un trazo tan fino que en 3D no se ven.
+    _zzzModel() {
+      const T = this.T;
+      const pos = [], colors = [];
+      // Caras claras y cantos oscuros: así se leen las letras aunque vayan girando.
+      const FACE = [0.6, 0.82, 1], EDGE = [0.015, 0.1, 0.5];
+      const quad = (color, a, b, c, d) => {
+        pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+        for (let i = 0; i < 6; i++) colors.push(...color);
+      };
+      const letter = (cx, cy, s, depth, tilt) => {
+        const w = s * 0.5, hh = s * 0.52, bar = s * 0.29, cut = s * 0.36;
+        // Contorno en sentido antihorario.
+        const pts = [[-w, hh], [-w, hh - bar], [w - cut - s * 0.06, hh - bar], [-w, -hh + bar * 0.9], [-w, -hh],
+          [w, -hh], [w, -hh + bar], [-w + cut + s * 0.06, -hh + bar], [w, hh - bar * 0.9], [w, hh]]
+          .map(([x, y]) => [cx + x * Math.cos(tilt) - y * Math.sin(tilt), cy + x * Math.sin(tilt) + y * Math.cos(tilt)]);
+        const F = (i) => [...pts[i], depth / 2], B = (i) => [...pts[i], -depth / 2];
+        // Barra de arriba, diagonal y barra de abajo.
+        for (const [a, b, c, d] of [[0, 1, 2, 9], [9, 2, 8, 8], [2, 3, 7, 8], [3, 4, 7, 7], [4, 5, 6, 7]]) {
+          quad(FACE, F(a), F(b), F(c), F(d));
+          quad(FACE, B(d), B(c), B(b), B(a));
+        }
+        pts.forEach((_, i) => { const j = (i + 1) % pts.length; quad(EDGE, F(j), F(i), B(i), B(j)); });
+      };
+      letter(-0.24, -0.2, 0.62, 0.34, 0.1);
+      letter(0.24, 0.13, 0.4, 0.28, -0.08);
+      letter(0.5, 0.45, 0.27, 0.22, 0.12);
+      const geo = new T.PlaneGeometry(1, 1);
+      const Attr = geo.attributes.position.constructor;
+      geo.setIndex(null);
+      geo.deleteAttribute('uv');
+      geo.setAttribute('position', new Attr(pos, 3));
+      geo.setAttribute('color', new Attr(colors, 3));
+      geo.deleteAttribute('normal');
+      geo.computeVertexNormals();
+      return { geo, bit: geo, thick: 0.34, mat: new T.MeshPhongMaterial({ vertexColors: true, shininess: 40, specular: 0x222222 }) };
+    }
+
+    // `bit`: versión liviana para los pedacitos del golpe.
+    _emojiMesh(emoji, bit = false) {
       const T = this.T;
       const group = new T.Group();
       // El dado es un dado de esta mesa.
@@ -1046,26 +1360,22 @@
       const { models } = this._emojiLayer();
       let model = models.get(emoji);
       if (!model) {
-        const N = 48;
-        const canvas = paintEmoji(emoji);
-        const h = inflate(canvas, N);
-        const map = new T.CanvasTexture(canvas);
-        map.colorSpace = T.SRGBColorSpace;
-        const side = (sign) => {
-          const geo = new T.PlaneGeometry(1, 1, N, N);
-          const pos = geo.attributes.position;
-          for (let i = 0; i < pos.count; i++) pos.setZ(i, sign * h[i] * 0.62);
-          geo.computeVertexNormals();
-          return geo;
-        };
-        model = {
-          sides: [side(1), side(-1)],
-          mat: new T.MeshPhongMaterial({ map, alphaTest: 0.5, side: T.DoubleSide, shininess: 55, specular: 0x3a3a3a }),
-          thick: h.reduce((a, b) => Math.max(a, b), 0) * 1.24,
-        };
+        if (emoji === '💤') {
+          model = this._zzzModel();
+        } else {
+          const canvas = paintEmoji(emoji);
+          const { geo, thick } = this._emojiGeometry(canvas, 48, 0.34);
+          const map = new T.CanvasTexture(canvas);
+          map.colorSpace = T.SRGBColorSpace;
+          model = {
+            geo, thick,
+            bit: this._emojiGeometry(canvas, 14, 0.34).geo,
+            mat: new T.MeshPhongMaterial({ map, alphaTest: 0.5, side: T.DoubleSide, shininess: 55, specular: 0x3a3a3a }),
+          };
+        }
         models.set(emoji, model);
       }
-      for (const geo of model.sides) group.add(new T.Mesh(geo, model.mat));
+      group.add(new T.Mesh(bit ? model.bit : model.geo, model.mat));
       group.userData.thick = model.thick;
       return group;
     }
@@ -1125,7 +1435,8 @@
       const target = to === null ? null : this.seats.get(to);
       if (reduceMotion || !L || target === undefined || (to === null && !this.myDice.length)) return false;
       const source = from === null ? null : this.seats.get(from);
-      const fx = this._emojiLayer();
+      const fx = this.fxFailed ? null : this._emojiLayer();
+      if (!fx) return false;
       const size = L.die * 1.4;
 
       const cupTop = (s) => (s.hasCup && s.liftT < 0.5 ? s.dieSize * 1.67 : s.dieSize);
@@ -1142,9 +1453,11 @@
       const land = new T.Vector3(spot.x, body.userData.thick * size * small / 2, spot.z);
 
       const shadow = new T.Mesh(this.geo.blob, this.mats.blob);
-      this.scene.add(shadow);
-      fx.scene.add(body);
+      // Solo se ve cuando baja al paño: en el aire caería sobre las cartas.
+      shadow.visible = false;
+      fx.scene.add(shadow, body);
       fx.live++;
+      fx.canvas.hidden = false;
 
       // Gira de punta a cabo hacia donde vuela, golpea de frente y cae boca arriba.
       const axisFor = (a, b) => {
@@ -1202,12 +1515,13 @@
         body.scale.set(s * (1 + squash * 0.5), s * (1 + squash * 0.5), s * (1 - squash));
         body.position.y -= squash * land.y;
         shadow.position.set(body.position.x, 0.004, body.position.z);
-        shadow.scale.setScalar(s * 1.5 * (1 - Math.min(0.55, body.position.y / (L.die * 12))));
+        const landing = Math.max(0, Math.min(1, ((p * total - fly) / hop - 0.35) / 0.65));
+        shadow.visible = landing > 0;
+        shadow.scale.setScalar(Math.max(0.001, s * 1.5 * landing));
       }, () => {
-        fx.scene.remove(body);
-        this.scene.remove(shadow);
+        fx.scene.remove(body, shadow);
         fx.live--;
-      });
+      }, 'fx');
       return true;
     }
 
@@ -1215,7 +1529,7 @@
     _burst(emoji, at, size) {
       const T = this.T, { fx } = this;
       const bits = Array.from({ length: 6 }, (_, i) => {
-        const mesh = this._emojiMesh(emoji);
+        const mesh = this._emojiMesh(emoji, true);
         const a = (i + Math.random() * 0.7) / 6 * Math.PI * 2;
         const reach = size * (0.9 + Math.random() * 0.6);
         const axis = new T.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
@@ -1230,7 +1544,7 @@
           b.mesh.quaternion.copy(this.camera.quaternion).premultiply(spin.setFromAxisAngle(b.axis, t * 5));
           b.mesh.scale.setScalar(size * 0.27 * Math.max(0.001, 1 - t * t));
         }
-      }, () => { for (const b of bits) fx.scene.remove(b.mesh); });
+      }, () => { for (const b of bits) fx.scene.remove(b.mesh); }, 'fx');
     }
 
     // El golpe: el cacho se ladea y vuelve; los dados a la vista dan un saltito.
@@ -1252,22 +1566,28 @@
 
     _renderEmojis() {
       const { fx } = this;
-      if (!fx?.canvas.isConnected) return;
-      const src = this.renderer.domElement, { canvas } = fx;
-      if (!fx.live) { canvas.remove(); return; }
-      if (canvas.width !== src.width || canvas.height !== src.height) {
-        canvas.width = src.width;
-        canvas.height = src.height;
+      if (!fx || this.fxFailed || fx.canvas.hidden) return;
+      if (!fx.live) { fx.canvas.hidden = true; fx.lastAt = 0; return; }
+      // Si el equipo no da abasto, menos resolución antes que menos cuadros.
+      const now = performance.now();
+      const gap = fx.lastAt ? now - fx.lastAt : 0;
+      fx.lastAt = now;
+      fx.slow = gap > 24 && gap < 400 ? fx.slow + 1 : Math.max(0, fx.slow - 1);
+      if (fx.slow > 6 && fx.ratio > 0.75) {
+        fx.slow = 0;
+        fx.ratio = Math.max(0.75, fx.ratio * 0.7);
+        this._sizeEmojis();
       }
-      this.renderer.render(fx.scene, this.camera);
-      const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(src, 0, 0);
+      fx.renderer.render(fx.scene, this.camera);
     }
 
     // ── Bucle de dibujo: solo corre mientras hay animaciones ──
     requestRender() {
       this.dirty = true;
+      this._wake();
+    }
+
+    _wake() {
       if (!this.raf && !this.lost) this.raf = requestAnimationFrame(() => this._frame());
     }
 
@@ -1280,12 +1600,13 @@
         if (now < tw.start) { pending.push(tw); continue; }
         const t = Math.min(1, (now - tw.start) / tw.duration);
         tw.step(t);
-        this.dirty = true; // también el último cuadro, cuando ya no quedan animaciones
+        if (tw.layer === 'table') this.dirty = true; // también el último cuadro, cuando ya no quedan animaciones
         if (t >= 1) tw.done?.(); else pending.push(tw);
       }
+      // Las que nacieron en este mismo cuadro (el golpe de un emoji) quedaron al final de la lista.
       this.tweens = pending;
-      if (this.dirty || this.tweens.length) {
-        this._renderEmojis(); // antes que la mesa: ambas usan el mismo canvas
+      this._renderEmojis();
+      if (this.dirty) {
         this.renderer.render(this.scene, this.camera);
         this.dirty = false;
       }
@@ -1295,10 +1616,15 @@
     dispose() {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
+      this.disposed = true;
       this.resizeObs.disconnect();
       this.renderer.dispose();
       this.renderer.domElement.remove();
-      this.fx?.canvas.remove();
+      if (this.fx) {
+        this.fx.canvas.remove();
+        this.fx.renderer.dispose();
+        this.fx.renderer.forceContextLoss();
+      }
     }
   }
 
@@ -1345,6 +1671,11 @@
     throwEmoji(from, to, emoji, opts) {
       return this.isActive() && this._scene.throwEmoji(from, to, emoji, opts);
     },
+
+    // ¿Esta capa muestra los dados que se pierden y se recuperan?
+    movesDice() { return this.isActive() && !reduceMotion; },
+
+    warmEmojis(list) { if (this.isActive()) this._scene.warmEmojis(list); },
 
     sync(snapshot, opts) {
       this._pending = snapshot;
