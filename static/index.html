@@ -158,6 +158,9 @@
             <div id="avatar-picker" class="avatar-picker-row" aria-label="Selector de avatar"></div>
             <button id="btn-avatar-toggle" class="btn btn-sm avatar-toggle" type="button" onclick="toggleAvatarPicker()">Ver todos</button>
           </div>
+          <button class="btn btn-sm btn-share btn-style" type="button" onclick="openStyleModal()">
+            <i class="fa-solid fa-palette" aria-hidden="true"></i><span>Mi cacho, dados y paño</span>
+          </button>
         </div>
 
         <div class="lp-room-join">
@@ -217,6 +220,25 @@
             <div class="lp-room-code-row">
               <strong id="disp-room-code" class="lp-room-code"></strong>
             </div>
+          </div>
+          <div class="lp-room-header-actions">
+            <button class="btn btn-sm btn-subaction" type="button" onclick="openTutorial()" title="Cómo se juega" aria-label="Cómo se juega">
+              <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i>
+            </button>
+            <button class="btn btn-sm btn-subaction" type="button" onclick="openStyleModal()" title="Mi cacho, dados y paño" aria-label="Mi cacho, dados y paño">
+              <i class="fa-solid fa-palette" aria-hidden="true"></i>
+            </button>
+            <button class="btn btn-sm btn-subaction" type="button" onclick="openStatsModal()" title="Mis estadísticas">
+              <i class="fa-solid fa-chart-bar" aria-hidden="true"></i>
+            </button>
+            <button class="btn btn-sm btn-subaction" type="button" onclick="openAchievementsModal()" title="Logros">
+              <i class="fa-solid fa-trophy" aria-hidden="true"></i>
+            </button>
+            <button class="btn btn-sm btn-leave" type="button" onclick="leaveRoom()" title="Salir de la sala">
+              <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+            </button>
+          </div>
+          <div class="lp-room-invite">
             <div class="lp-share-row">
               <button id="btn-copy-room" class="btn btn-sm btn-share" type="button" onclick="copyRoomCode()" title="Copiar enlace de invitación">
                 <i class="fa-regular fa-copy" aria-hidden="true"></i><span>Copiar enlace</span>
@@ -229,20 +251,6 @@
               </button>
             </div>
             <span class="lp-share-hint">Invita a tus amigos con el enlace o dándoles el código.</span>
-          </div>
-          <div class="lp-room-header-actions">
-            <button class="btn btn-sm btn-subaction" type="button" onclick="openTutorial()" title="Cómo se juega" aria-label="Cómo se juega">
-              <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i>
-            </button>
-            <button class="btn btn-sm btn-subaction" type="button" onclick="openStatsModal()" title="Mis estadísticas">
-              <i class="fa-solid fa-chart-bar" aria-hidden="true"></i>
-            </button>
-            <button class="btn btn-sm btn-subaction" type="button" onclick="openAchievementsModal()" title="Logros">
-              <i class="fa-solid fa-trophy" aria-hidden="true"></i>
-            </button>
-            <button class="btn btn-sm btn-leave" type="button" onclick="leaveRoom()" title="Salir de la sala">
-              <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
-            </button>
           </div>
         </div>
 
@@ -619,6 +627,21 @@
       <div id="tut-dots" class="tut-dots"></div>
       <button id="tut-next" class="btn btn-gold" type="button" onclick="tutorialGo(1)"></button>
     </div>
+  </div>
+</div>
+
+<div id="style-modal" class="stats-modal" style="display:none" onclick="if (event.target === this) closeStyleModal()">
+  <div class="stats-box stats-box--scroll" role="dialog" aria-modal="true" aria-labelledby="style-title">
+    <h2 id="style-title">Mi mesa</h2>
+    <div class="stats-scroll">
+      <h3 class="records-heading">Mi cacho y mis dados</h3>
+      <p class="records-note">Los ve toda la mesa. Subes de nivel jugando.</p>
+      <div id="style-sets" class="style-grid"></div>
+      <h3 class="records-heading">Paño de la mesa 3D</h3>
+      <p class="records-note">Solo lo ves tú.</p>
+      <div id="style-felts" class="style-grid"></div>
+    </div>
+    <button class="btn btn-gold" type="button" onclick="closeStyleModal()">Listo</button>
   </div>
 </div>
 

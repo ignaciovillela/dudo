@@ -2507,9 +2507,6 @@ input.input-error {
   background: rgba(0, 0, 0, 0.25);
 }
 
-.sidebar.spectator-mode #bid-panel {
-  opacity: 0.45;
-}
 
 /* ── Spectator quick phrases panel (inside bid-panel) ── */
 .spectator-phrases {
@@ -2943,7 +2940,7 @@ input.input-error {
 .die {
   width: 56px;
   height: 56px;
-  background: linear-gradient(145deg, #fefbf6 0%, #f0ece4 100%);
+  background: linear-gradient(145deg, var(--die-a, #fefbf6) 0%, var(--die-b, #f0ece4) 100%);
   border-radius: 11px;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -2961,7 +2958,7 @@ input.input-error {
 .die:hover { transform: translateY(-3px); }
 
 .die .pip {
-  background: #1c2b3a;
+  background: var(--die-pip, #1c2b3a);
   border-radius: 50%;
   transition: background 0.2s;
 }
@@ -5089,3 +5086,52 @@ input.input-error {
 .last-move .die { width: 14px; height: 14px; min-width: 0; padding: 1.5px; gap: 0; border-radius: 3px; }
 /* En 2D angosto la flecha caía sobre la jugada de la carta de arriba; el turno ya lo marca el borde. */
 @media (max-width: 768px) { .game-table:not(.table-3d) .active-turn-arrow { display: none; } }
+
+/* ── 0.11.0: mi mesa ── */
+.last-move { --die-a: initial; --die-b: initial; --die-pip: initial; }
+.btn-style { margin-top: 8px; }
+.style-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; margin-top: 10px; padding: 2px; }
+.style-option {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding: 12px 6px 10px;
+  border: 1px solid rgba(232,184,109,0.25);
+  border-radius: 12px;
+  background: rgba(255,255,255,0.03);
+  color: var(--cream);
+  font: 500 0.8rem/1.2 'Inter', sans-serif;
+  cursor: pointer;
+}
+.style-option:hover:not(:disabled) { border-color: rgba(232,184,109,0.7); }
+.style-option:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.style-option[aria-pressed="true"] { border-color: var(--gold); background: rgba(232,184,109,0.14); box-shadow: inset 0 0 0 1px var(--gold); }
+.style-option:disabled { cursor: default; color: #aab6c2; }
+.style-option:disabled > div { opacity: 0.45; }
+.style-preview { display: flex; align-items: flex-end; gap: 4px; }
+.style-preview .die.die-sm { width: 26px; height: 26px; padding: 4px; gap: 1px; border-radius: 6px; }
+.style-cup {
+  width: 30px;
+  height: 36px;
+  clip-path: polygon(14% 0, 86% 0, 100% 100%, 0 100%);
+  border-radius: 6px 6px 2px 2px;
+  background: linear-gradient(180deg, var(--cup-a, #7a4a26), var(--cup-b, #4d2b15));
+}
+.style-felt { width: 92px; height: 48px; border-radius: 50%; border: 4px solid #3d2413; box-shadow: 0 0 0 1px var(--gold); }
+
+/* Encabezado de la sala: lo que no cabe baja de línea, y la invitación usa todo el ancho. */
+.lp-room-header { flex-wrap: wrap; gap: 10px 12px; }
+.lp-room-invite { flex: 1 1 100%; }
+.lp-room-invite .lp-share-row { margin-top: 0; }
+.lp-room-invite .lp-share-hint { display: block; margin-top: 6px; }
+/* En 320 px el inicio se salía por la derecha. */
+@media screen and (max-width: 768px) and (orientation: portrait) {
+  .lobby-layout { grid-template-columns: minmax(0, 1fr); }
+  .lobby-panel { min-width: 0; }
+}
+@media (max-width: 350px) { .lp-solo-levels, .lp-bot-buttons { flex-wrap: wrap; } }
+@media (max-width: 350px) {
+  .lp-learn-link .tut-new-badge { display: none; }
+  .lp-player-list .drag-handle { margin-inline: -6px 0; }
+  .lp-player-list > * { gap: 7px; padding-inline: 8px; }
+}

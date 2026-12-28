@@ -1,0 +1,8 @@
+[
+  { "id": "clasico", "name": "Clásico", "level": 1, "die": ["#fffdf8", "#ece6db", "#cfc6b6"], "pip": "#1c2b3a", "cup": ["#7a4a26", "#4d2b15"] },
+  { "id": "noche", "name": "Noche", "level": 1, "die": ["#3d6299", "#26456f", "#1a3052"], "pip": "#f2f5fb", "cup": ["#34538a", "#1c3058"] },
+  { "id": "hielo", "name": "Hielo", "level": 1, "die": ["#e8f6ff", "#b9dcf5", "#8fb9d6"], "pip": "#0e4a78", "cup": ["#73aed6", "#3a6c91"] },
+  { "id": "menta", "name": "Menta", "level": 2, "die": ["#dcf5ec", "#b5dccf", "#8dbcad"], "pip": "#0f4a3d", "cup": ["#2a9482", "#125247"] },
+  { "id": "carbon", "name": "Carbón", "level": 3, "die": ["#4b4b54", "#303037", "#1d1d22"], "pip": "#f4f1ea", "cup": ["#45454d", "#212126"] },
+  { "id": "lila", "name": "Lila", "level": 4, "die": ["#eee2fa", "#cfb9e6", "#ab92c6"], "pip": "#45216b", "cup": ["#7a4ca3", "#452a63"] }
+]

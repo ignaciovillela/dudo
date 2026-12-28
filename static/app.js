@@ -503,6 +503,104 @@ function saveLevelData(data) {
   try { localStorage.setItem(LEVEL_STORAGE_KEY, JSON.stringify(data)); } catch (_) {}
 }
 
+// Cacho y dados de cada persona (los ve toda la mesa) y color del paño (solo lo ve uno).
+// Fuente de verdad de los juegos: /static/dice-sets.json (compartido con el servidor)
+let DICE_SETS = [];
+const _diceSetsReady = fetch('/static/dice-sets.json')
+  .then(r => r.json())
+  .then(data => {
+    DICE_SETS = data;
+    window.Table3D?.setDiceSets(data);
+  })
+  .catch(() => { /* quedan los clásicos */ });
+const FELTS = [
+  { id: 'verde',   name: 'Verde',   level: 1, colors: ['#2e8a52', '#226b40', '#18532f', '#123f24'] },
+  { id: 'azul',    name: 'Azul',    level: 1, colors: ['#2f6f9e', '#22557c', '#183f5f', '#112e47'] },
+  { id: 'grafito', name: 'Grafito', level: 2, colors: ['#5b646b', '#444b51', '#32383d', '#24292d'] },
+  { id: 'morado',  name: 'Morado',  level: 4, colors: ['#6a4a94', '#513774', '#3c2858', '#2b1c41'] },
+];
+const DICE_SET_KEY = 'dudo_dice_set';
+const FELT_KEY = 'dudo_felt';
+function readChoice(key, list, fallback) {
+  let id = null;
+  try { id = localStorage.getItem(key); } catch { /* sin almacenamiento */ }
+  const item = list.find(o => o.id === id);
+  return item && item.level <= loadLevelData().level ? id : fallback;
+}
+function writeChoice(key, id) {
+  try { localStorage.setItem(key, id); } catch { /* sin almacenamiento */ }
+}
+function myDiceSet() { return readChoice(DICE_SET_KEY, DICE_SETS, 'clasico'); }
+
+// Colores del juego en las variables que usan los dados 2D.
+function applyDiceSet(el, id) {
+  const set = DICE_SETS.find(s => s.id === id);
+  const vars = set && id !== 'clasico'
+    ? { '--die-a': set.die[0], '--die-b': set.die[1], '--die-pip': set.pip, '--cup-a': set.cup[0], '--cup-b': set.cup[1] } : {};
+  for (const name of ['--die-a', '--die-b', '--die-pip', '--cup-a', '--cup-b']) {
+    if (vars[name]) el.style.setProperty(name, vars[name]); else el.style.removeProperty(name);
+  }
+}
+
+function applyFelt() {
+  const felt = FELTS.find(f => f.id === readChoice(FELT_KEY, FELTS, 'verde'));
+  window.Table3D?.setFelt(felt.colors);
+}
+
+async function openStyleModal() {
+  playSfx('click');
+  await _diceSetsReady;
+  renderStyleModal();
+  document.getElementById('style-modal').style.display = 'flex';
+}
+function closeStyleModal() { document.getElementById('style-modal').style.display = 'none'; }
+
+function renderStyleModal() {
+  const { level } = loadLevelData();
+  const fill = (id, items, chosen, preview, onPick) => {
+    document.getElementById(id).replaceChildren(...items.map(item => {
+      const btn = document.createElement('button');
+      const locked = item.level > level;
+      btn.type = 'button';
+      btn.className = 'style-option';
+      btn.disabled = locked;
+      btn.setAttribute('aria-pressed', String(item.id === chosen));
+      const name = document.createElement('span');
+      name.textContent = locked ? `${item.name} · nivel ${item.level}` : item.name;
+      btn.append(preview(item), name);
+      btn.onclick = () => { playSfx('click'); onPick(item.id); renderStyleModal(); };
+      return btn;
+    }));
+  };
+  fill('style-sets', DICE_SETS, myDiceSet(), set => {
+    const box = document.createElement('div');
+    box.className = 'style-preview';
+    const cup = document.createElement('i');
+    cup.className = 'style-cup';
+    box.append(cup, makeDie(5, { size: 'sm' }), makeDie(3, { size: 'sm' }));
+    applyDiceSet(box, set.id);
+    return box;
+  }, id => {
+    writeChoice(DICE_SET_KEY, id);
+    if (S.roomId && S.playerId && !S.isSpectator) send({ type: 'dice_set', dice_set: id });
+  });
+  fill('style-felts', FELTS, readChoice(FELT_KEY, FELTS, 'verde'), felt => {
+    const box = document.createElement('div');
+    box.className = 'style-felt';
+    box.style.background = `radial-gradient(ellipse, ${felt.colors[0]}, ${felt.colors[2]})`;
+    return box;
+  }, id => { writeChoice(FELT_KEY, id); applyFelt(); });
+}
+
+function onPlayerDiceSet(msg) {
+  const p = S.players[msg.player_id];
+  if (!p) return;
+  p.dice_set = msg.dice_set;
+  if (S.phase !== 'playing' && S.phase !== 'reveal') return;
+  if (msg.player_id === S.playerId) renderMyDice();
+  renderOtherPlayers();
+}
+
 function xpToLevel(xp) {
   let level = 1;
   for (let i = LEVEL_XP_THRESHOLDS.length - 1; i >= 0; i--) {
@@ -537,6 +635,8 @@ function addXp(amount) {
   const unlockedEmojis = AVATAR_LEVEL_MAP
     .filter(e => e.level > oldLevel && e.level <= newLevel)
     .map(e => e.emoji);
+  for (const s of DICE_SETS) if (s.level > oldLevel && s.level <= newLevel) unlockedEmojis.push(`cacho ${s.name}`);
+  for (const f of FELTS) if (f.level > oldLevel && f.level <= newLevel) unlockedEmojis.push(`paño ${f.name.toLowerCase()}`);
   return { xpGained: amount, oldLevel, newLevel, newXp, unlockedEmojis };
 }
 
@@ -1923,6 +2023,7 @@ function handleMsg(msg) {
     obligado_choose:    onObligadoChoose,
     obligado_set:       onObligadoSet,
     fast_forward:       onFastForward,
+    player_dice_set:    onPlayerDiceSet,
     reveal_seen:        onRevealSeen,
     new_records:        onNewRecords,
   };
@@ -1956,7 +2057,7 @@ function onConnected(msg) {
   const reconnect_id = (session && session.room === S.roomId) ? session.playerId : null;
   const anon_id = getOrCreateAnonId();
   S.anonId = anon_id;
-  send({ type: 'join', name: S.playerName, avatar: S.playerAvatar, reconnect_id, anon_id });
+  send({ type: 'join', name: S.playerName, avatar: S.playerAvatar, dice_set: myDiceSet(), reconnect_id, anon_id });
 }
 
 function onJoined(msg) {
@@ -2691,7 +2792,7 @@ function onReveal(msg) {
     // Save XP immediately — always positive, just more if correct
     const actionXpResult = awardActionXp(msg.action, actionSuccess);
     if (actionXpResult && actionXpResult.unlockedEmojis.length > 0) {
-      showToast(`¡Desbloqueaste: ${actionXpResult.unlockedEmojis.join(' ')}! (Nv. ${actionXpResult.newLevel})`);
+      showToast(`¡Desbloqueaste: ${actionXpResult.unlockedEmojis.join(', ')}! (Nv. ${actionXpResult.newLevel})`);
     }
     // Check achievements for this action
     checkAchievements({
@@ -2937,6 +3038,13 @@ function onGameOver(msg) {
   renderMoments(msg);
   document.getElementById('go-records').style.display = 'none';
   const isLoserMode = msg.result_mode === 'loser';
+  S.winnerId = isLoserMode ? null : msg.winner_id;
+  // Después de que se vio irse el último dado.
+  if (S.winnerId) setTimeout(() => {
+    if (S.phase !== 'game_over' || S.winnerId !== msg.winner_id) return;
+    syncTable3D();
+    window.Table3D?.celebrate(S.winnerId === S.playerId && !S.isSpectator ? null : S.winnerId);
+  }, 2700);
   const titleText = isLoserMode
     ? `═══ ${msg.loser_name} PERDIÓ ═══`
     : `═══ ${msg.winner_name} GANÓ ═══`;
@@ -2965,7 +3073,7 @@ function onGameOver(msg) {
     xpLines += ` · ¡Subiste al nivel ${xpResult.newLevel}!`;
   }
   if (xpResult?.unlockedEmojis.length > 0) {
-    xpLines += ` · Desbloqueaste: ${xpResult.unlockedEmojis.join(' ')}`;
+    xpLines += ` · Desbloqueaste: ${xpResult.unlockedEmojis.join(', ')}`;
   }
   const goXp = document.getElementById('go-xp');
   if (goXp) goXp.textContent = xpLines;
@@ -4961,6 +5069,7 @@ function renderOtherPlayers() {
       (p.connected ? '' : ' inactive') +
       (p.dice_count <= 0 ? ' eliminated' : '');
     card.dataset.pid = pid;
+    applyDiceSet(card, p.dice_set);
 
     const avatarEl = document.createElement('div');
     avatarEl.className = 'player-card-avatar';
@@ -5137,6 +5246,7 @@ function onObligadoSet(msg) {
 function renderMyDice(animate = false) {
   const row = document.getElementById('my-dice-row');
   row.innerHTML = '';
+  applyDiceSet(row, S.players[S.playerId]?.dice_set);
   const inReveal  = S.phase === 'reveal';
   const matchFace = inReveal ? S.revealBidFace : null;
   const revealed  = inReveal ? S.revealDice[S.playerId] : null;
@@ -5252,7 +5362,8 @@ function updateControls() {
     if (actionBtns) actionBtns.style.display = 'none';
     if (shortcuts)  shortcuts.style.display  = 'none';
     document.getElementById('bid-panel').classList.remove('waiting');
-    document.getElementById('wait-msg').textContent = 'Modo espectador';
+    const turnName = S.phase === 'playing' && S.players[S.currentPid]?.name;
+    document.getElementById('wait-msg').textContent = turnName ? `Estás mirando · juega ${turnName}` : 'Estás mirando la partida';
     // Mostrar panel de frases/audios integrado
     const sp = document.getElementById('spectator-phrases');
     if (sp) {
@@ -6011,7 +6122,7 @@ function becomeSpectator() {
 
 function becomePlayer() {
   playSfx('click');
-  send({ type: 'become_player', avatar: S.playerAvatar });
+  send({ type: 'become_player', avatar: S.playerAvatar, dice_set: myDiceSet() });
 }
 
 // Muestra u oculta los controles de cambio de rol según el estado actual
@@ -6455,7 +6566,7 @@ function resolveGameEvent(event) {
         : `${bidder_name} -1 dado`;
       lines = [
         is_gavilan ? `¡Gavilán! ${challenger_name} dudó a ${bidder_name} — correcto` : `${challenger_name} dudó a ${bidder_name} — correcto`,
-        `Solo ${actual_count}/${bid.quantity} ${fl}`,
+        `Había ${actual_count}, se apostó ${bid.quantity} ${fl}`,
         efectoLine,
       ];
     } else {
@@ -6463,7 +6574,7 @@ function resolveGameEvent(event) {
       effects = { [challenger_name]: -1 };
       lines = [
         is_gavilan ? `Gavilán fallido — ${challenger_name} dudó a ${bidder_name} — incorrecto` : `${challenger_name} dudó a ${bidder_name} — incorrecto`,
-        `Había ${actual_count}/${bid.quantity} ${fl}`,
+        `Había ${actual_count}, se apostó ${bid.quantity} ${fl}`,
         `${challenger_name} -1 dado`,
       ];
     }
@@ -6690,6 +6801,7 @@ function syncTable3D(opts) {
     seats.push({
       pid,
       diceCount: p.dice_count || 0,
+      set: p.dice_set,
       lost: Math.max(0, initialDice() - (p.dice_count || 0)),
       zone: card._zone || null,
       move: S.phase === 'playing' ? S.lastMoves[pid] : undefined,
@@ -6705,6 +6817,7 @@ function syncTable3D(opts) {
   window.Table3D.sync({
     phase: S.phase,
     isSpectator: S.isSpectator,
+    mySet: S.players[S.playerId]?.dice_set,
     myDice,
     // Al destapar, mis dados siguen todos a la vista: el que perdí solo está en el conteo.
     myLost: S.isSpectator ? 0 : Math.max(0, initialDice()
@@ -6712,7 +6825,8 @@ function syncTable3D(opts) {
     matchFace: S.phase === 'reveal' ? S.revealBidFace : null,
     acesWild: !S.obligado,
     bidBox: table.querySelector('.bid-area')?.getBoundingClientRect() || null,
-    turn: S.phase === 'playing' ? S.currentPid : null,
+    // Al terminar, el anillo queda en quien ganó.
+    turn: S.phase === 'playing' ? S.currentPid : S.phase === 'game_over' ? S.winnerId : null,
     bidder: S.activePaso?.player_id || S.currentBid?.player_id || null,
     label: S.obligado?.mode ? (OBLIGADO_MODE_NAMES[S.obligado.mode] || '') : '',
     seats,
@@ -6826,6 +6940,7 @@ window.closeAudioManagerModal = closeAudioManagerModal;
     S.playerAvatar = isAvatarUnlocked(session.avatar) ? session.avatar : '🎲';
   }
   renderAvatarPicker();
+  applyFelt();
   renderLevelBadge();
   S.anonId = getOrCreateAnonId();
   renderAudioManagerModal();
@@ -6862,6 +6977,7 @@ const MODAL_CLOSERS = {
   'achievements-modal': () => closeAchievementsModal(),
   'stats-modal': () => closeStatsModal(),
   'qr-modal': () => closeQrModal(),
+  'style-modal': () => closeStyleModal(),
 };
 
 function closeTopModal(e) {

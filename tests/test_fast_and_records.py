@@ -165,3 +165,22 @@ def test_turn_tells_what_each_one_last_did(manager):  # noqa: F811
     moves = ws["a"].of_type("turn")[-1]["last_moves"]
     assert moves == {"a": {"quantity": 1, "face": 4}, nxt: None}
     assert set(moves) < set(order)
+
+
+def test_dice_set_is_seen_by_the_table_and_survives_a_restart(manager):  # noqa: F811
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5]}, current="a")
+    run(manager.handle_message("test", "a", {"type": "dice_set", "dice_set": "noche"}))
+    assert ws["b"].of_type("player_dice_set") == [{"type": "player_dice_set", "player_id": "a", "dice_set": "noche"}]
+    assert game.players["a"].to_public_dict()["dice_set"] == "noche"
+    saved = manager._serialize_room_state("test")
+    del saved["game"]["players"]["b"]["dice_set"]  # sala guardada por una versión anterior
+    manager._restore_room_from_state("test", saved)
+    restored = manager.games["test"].players
+    assert (restored["a"].dice_set, restored["b"].dice_set) == ("noche", "clasico")
+
+
+def test_unknown_dice_set_falls_back_to_classic(manager):  # noqa: F811
+    game, _ = seat(manager, {"a": [2, 3], "b": [4, 5]}, current="a")
+    for bad in ("<script>", None, 5, ["noche"]):
+        run(manager.handle_message("test", "a", {"type": "dice_set", "dice_set": bad}))
+        assert game.players["a"].dice_set == "clasico"
