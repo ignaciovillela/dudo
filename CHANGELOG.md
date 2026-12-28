@@ -16,6 +16,21 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.13.0] - 2026-12-28
+
+### Added
+- **Fantasmas en la mesa.** Quien pierde su último dado sigue en su puesto como un fantasma 3D: brilla si puede volver a la vida, duerme si todavía tiene que esperar y se sorprende si le tiran algo. Al revivir, vuela a asustar a su víctima y vuelve a su cacho.
+- **Asustar**: los eliminados pueden mandar a su fantasma a asustar a un rival (tocándolo en la mesa).
+- **Gestos**: mirar fijo a alguien, golpear la mesa (todo salta) y agitar el cacho. Los de toda la mesa están al tocar tu propio nombre. Los bots también los hacen, al azar: no delatan sus dados.
+- En 2D los gestos y los fantasmas tienen su propia versión.
+
+### Changed
+- El panel de eliminado cabe entero en el celular, con los dos botones de fantasma a la vista.
+- El resultado dice «vuelve a la vida» cuando revive un fantasma.
+
+### Fixed
+- La etiqueta morada del fantasma tapaba la apuesta y el turno: ahora las rondas que faltan van junto al nombre.
+
 ## [0.12.0] - 2026-12-28
 
 ### Changed

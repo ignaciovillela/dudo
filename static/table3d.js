@@ -338,6 +338,8 @@
   const THROW_STYLE = { '⚽': { bounce: 1.1, settle: 340 }, '💩': { bounce: 0, splat: 0.55 }, '🎲': { bounce: 0.6 } };
   const THROW_MS = { fly: 720, hop: 380, settle: 200, rest: 320, out: 240 };
 
+  const GHOST_FRAME_MS = 40; // los fantasmas flotan a 25 cuadros por segundo: basta y cuida la batería
+
   // Pantallas donde no hay espacio para cartas y cachos alrededor de un óvalo.
   const isCompact = () => window.innerWidth < 769 || window.innerHeight <= 500;
 
@@ -772,16 +774,17 @@
         const g = d.parent === this.myGroup ? { x: 0, z: 0 } : this.myLost.lostGroup.position;
         return this._dieShape(g.x + d.position.x, g.z + d.position.z, d.userData.mesh.scale.x, 0);
       });
+      if (this.me?.ghost) mine.push(this._ghostShape(this.me));
       const seats = [...this.seats.values()];
       const diceOf = (s) => this._gridOffsets(s.count).map(([c, r]) => this._dieShape(
         s.group.position.x + c * s.dieSize * s.pitch.x, s.group.position.z + r * s.dieSize * s.pitch.z, s.dieSize, 0));
       const body = new Map(seats.map((s) => [s, {
-        cup: s.hasCup ? [this._cupShape(s.group.position, s.dieSize)] : [],
-        dice: s.count ? diceOf(s) : [],
+        cup: s.hasCup ? [this._cupShape(s.group.position, s.dieSize)] : s.ghost ? [this._ghostShape(s)] : [],
+        dice: s.hasCup && s.count ? diceOf(s) : [],
       }]));
       // Se llama seguido durante la partida: si nada se movió, vale lo ya calculado.
       const key = JSON.stringify([this.W, this.H, ui, mine, seats.map((s) => [
-        s.group.position.x, s.group.position.z, s.dieSize, s.count, s.lost.length, s.hasCup])],
+        s.group.position.x, s.group.position.z, s.dieSize, s.count, s.lost.length, s.hasCup, !!s.ghost])],
       (k, v) => (typeof v === 'number' ? Math.round(v * 20) / 20 : v));
       if (key === this.lostKey) { seats.forEach((s) => this._placeLost(s)); return; }
       this.lostKey = key;
@@ -1052,8 +1055,9 @@
       const alive = new Set();
       snap.seats.forEach((seat, idx) => {
         const hasCup = seat.diceCount > 0 || !!seat.revealed?.length;
+        const ghost = hasCup ? null : seat.ghost || null;
         const lostCount = Math.max(0, Math.min(6, seat.lost || 0));
-        if (!hasCup && !lostCount) return;
+        if (!hasCup && !lostCount && !ghost) return;
         alive.add(seat.pid);
         let s = this.seats.get(seat.pid);
         const moved = canMove && !!s && Math.abs(lostCount - s.lost.length) === 1;
@@ -1110,11 +1114,13 @@
         }
         s.diceGroup.visible = s.liftT > 0.01;
         this._setTag(s, seat.move, seat.pid === snap.bidder);
+        this._setGhost(s, ghost, size, instant);
       });
       for (const [pid, s] of this.seats) {
         if (!alive.has(pid)) {
           this.scene.remove(s.group);
           this._dropTag(s);
+          this._dropGhost(s);
           this.seats.delete(pid);
         }
       }
@@ -1154,9 +1160,17 @@
       const myLost = snap.isSpectator ? 0 : Math.max(0, Math.min(6, snap.myLost || 0));
       this._setLostDice(this.myLost, myLost, L.oppDie * 0.8,
         canMove && hadMine && Math.abs(myLost - this.myLost.lost.length) === 1);
+      // Eliminado: en vez de mis dados, mi fantasma.
+      if (!this.me) {
+        this.me = { group: new this.T.Group() };
+        this.scene.add(this.me.group);
+      }
+      this.me.group.position.set(0, 0, L.myZ);
+      const myGhost = mine.length || snap.isSpectator ? null : snap.myGhost || null;
+      this._setGhost(this.me, myGhost, L.die, instant);
       // Pegados a los que me quedan.
-      const myHalf = mine.length ? Math.max(...this.myDice.map((d) => d.position.x)) + L.die * 0.55 : 0;
-      this.myLost.lostGroup.position.set(myHalf + L.oppDie * 0.8, 0, L.myZ);
+      const myHalf = mine.length ? Math.max(...this.myDice.map((d) => d.position.x)) + L.die * 0.55 : myGhost ? L.die * 1.1 : 0;
+      this.myLost.lostGroup.position.set(myHalf + L.oppDie * 0.8, 0, L.myZ + (myGhost ? L.die * 0.45 : 0));
       this._moveDie(this.myLost, null);
       this._planLost(snap);
       this._setLabel(snap.label || '');
@@ -1309,6 +1323,431 @@
         s.cup.rotation.set(0, 0, 0);
         s.cup.position.y = 0;
       });
+    }
+
+    // ── Fantasmas ──
+    // Quien pierde su último dado sigue en la mesa como fantasma, en el lugar de su cacho.
+    // Estados: 'awake' puede volver a la vida, 'asleep' todavía no, 'idle' solo mira.
+    _ghostParts() {
+      if (this.ghostGeo) return this.ghostGeo;
+      const T = this.T;
+      const sheet = new T.LatheGeometry([[0.74, 0], [0.7, 0.18], [0.64, 0.42], [0.6, 0.75], [0.58, 1.05], [0.53, 1.32], [0.42, 1.53],
+        [0.26, 1.67], [0.1, 1.73], [0, 1.74]].map(([x, y]) => new T.Vector2(x, y)), 60);
+      const pos = sheet.attributes.position;
+      // El ruedo de la sábana: cinco ondas que se pierden hacia arriba.
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        const k = Math.max(0, 1 - y / 0.75), wave = Math.cos(Math.atan2(x, z) * 5);
+        pos.setXYZ(i, x * (1 + 0.13 * wave * k), y - 0.15 * wave * k * k, z * (1 + 0.13 * wave * k));
+      }
+      sheet.computeVertexNormals();
+      sheet.rotateY(Math.PI); // la costura queda atrás
+      const ball = new T.LatheGeometry(Array.from({ length: 13 }, (_, i) => {
+        const a = -Math.PI / 2 + i / 12 * Math.PI;
+        return new T.Vector2(Math.max(0, Math.cos(a)), Math.sin(a));
+      }), 20);
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 64);
+      g.addColorStop(0, 'rgba(190,160,255,.95)');
+      g.addColorStop(0.5, 'rgba(160,120,255,.4)');
+      g.addColorStop(1, 'rgba(150,110,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+      const glow = new T.CanvasTexture(c);
+      glow.colorSpace = T.SRGBColorSpace;
+      this.ghostGeo = { sheet, ball, glow,
+        ink: new T.MeshBasicMaterial({ color: 0x1b1430 }),
+        glint: new T.MeshBasicMaterial({ color: 0xffffff }),
+        blush: new T.MeshBasicMaterial({ color: 0xff9ec4 }) };
+      return this.ghostGeo;
+    }
+
+    _setGhost(h, state, size, instant) {
+      if (!state) {
+        // Si va en pleno susto (acaba de revivir), desaparece al volver.
+        if (h.ghost?.flying) h.ghost.leaving = true; else this._dropGhost(h);
+        return;
+      }
+      const isNew = !h.ghost;
+      if (isNew) {
+        const T = this.T, { sheet, ball, glow, ink, glint, blush } = this._ghostParts();
+        const mat = new T.MeshPhongMaterial({ transparent: true, shininess: 30, specular: 0x222233 });
+        const root = new T.Group(), body = new T.Group();
+        const part = (geo, m, [x, y, z], [sx, sy, sz], parent = body) => {
+          const mesh = new T.Mesh(geo, m);
+          mesh.position.set(x, y, z);
+          mesh.scale.set(sx, sy, sz);
+          parent.add(mesh);
+          return mesh;
+        };
+        part(sheet, mat, [0, 0, 0], [1, 1, 1]);
+        const eyes = [-1, 1].map((side) => {
+          const eye = new T.Group();
+          eye.position.set(side * 0.21, 1.17, 0.55);
+          part(ball, ink, [0, 0, 0], [0.1, 0.15, 0.05], eye);
+          part(ball, glint, [0.03, 0.06, 0.045], [0.034, 0.042, 0.02], eye);
+          body.add(eye);
+          return eye;
+        });
+        const mouth = part(ball, ink, [0, 0.87, 0.6], [0.075, 0.09, 0.04]);
+        for (const side of [-1, 1]) part(ball, blush, [side * 0.36, 0.98, 0.47], [0.075, 0.045, 0.03]);
+        const arms = [-1, 1].map((side) => {
+          const arm = new T.Group();
+          arm.position.set(side * 0.55, 0.86, 0.16);
+          part(ball, mat, [side * 0.13, 0, 0.05], [0.2, 0.115, 0.13], arm);
+          body.add(arm);
+          return arm;
+        });
+        body.position.y = -0.87; // gira y se achica desde el centro
+        root.add(body);
+        const halo = new T.Mesh(this.geo.blob, new T.MeshBasicMaterial({ map: glow, transparent: true, depthWrite: false }));
+        halo.position.y = 0.004;
+        h.group.add(halo, root);
+        h.ghost = { root, body, mat, eyes, mouth, arms, halo, phase: Math.random() * 6, busy: 0, grow: 1, x: 0, y: 0, z: 0, roll: 0, spin: 0, boo: 0, fade: 1 };
+      }
+      const g = h.ghost;
+      g.size = size * 1.3;
+      g.state = state;
+      g.leaving = false;
+      g.mat.color.set(state === 'asleep' ? 0xaaa6c8 : 0xffffff);
+      g.mat.emissive.set(state === 'awake' ? 0x47309a : state === 'asleep' ? 0x15122c : 0x2a2748);
+      this._poseGhost(h);
+      if (isNew && !instant) { this._raiseGhost(h); Table3D.onGhostRise?.(); }
+      this._floatGhosts();
+    }
+
+    _dropGhost(h) {
+      const g = h.ghost;
+      if (!g) return;
+      h.ghost = null;
+      h.group.remove(g.root, g.halo);
+      g.mat.dispose();
+      g.halo.material.dispose();
+    }
+
+    // De pie en la pantalla: la cámara mira casi desde arriba y si no solo se le vería la cabeza.
+    _poseGhost(h) {
+      const T = this.T, g = h.ghost, now = performance.now() / 1000 + g.phase;
+      const still = reduceMotion, asleep = g.state === 'asleep' && !g.busy;
+      const slow = asleep ? 0.55 : 1;
+      const bob = still ? 0 : Math.sin(now * 1.9 * slow) * 0.07;
+      const lift = g.size * (1.12 + bob);
+      // Se eleva hacia la cámara: en pantalla queda justo en su puesto.
+      const cam = this.camera.position, k = lift / cam.y;
+      g.root.position.set(g.x - (h.group.position.x + g.x) * k, lift + g.y, g.z + (cam.z - h.group.position.z - g.z) * k);
+      const turn = g.spin || (still ? 0 : Math.sin(now * 0.7 * slow) * 0.24);
+      g.root.quaternion.copy(this.camera.quaternion).multiply(
+        (this._gq ||= new T.Quaternion()).setFromEuler((this._ge ||= new T.Euler()).set(0, turn, g.roll + (still ? 0 : Math.sin(now * 1.1 * slow) * 0.06))));
+      const breathe = still ? 0 : Math.sin(now * 1.9 * slow + 1) * 0.025;
+      const s = g.size * Math.max(0.001, g.grow);
+      g.root.scale.set(s * (1 - breathe), s * (1 + breathe), s);
+      // Pestañea; dormido, los ojos son dos rayitas.
+      const blink = !still && now % 3.7 < 0.13 ? 0.12 : 1;
+      for (const e of g.eyes) e.scale.set(1 + g.boo * 0.35, (asleep ? 0.13 : blink) * (1 + g.boo * 0.5), 1);
+      g.mouth.scale.set(0.075 * (1 + g.boo * 1.5), (asleep ? 0.045 : 0.07) * (1 + g.boo * 2.4), 0.04);
+      g.arms.forEach((a, i) => {
+        const side = i ? 1 : -1;
+        a.rotation.z = side * (asleep ? -0.7 : -0.15 + (still ? 0 : Math.sin(now * 2.3 + i) * 0.2) + g.boo * 1.2);
+      });
+      g.mat.opacity = (asleep ? 0.62 : g.state === 'awake' ? 0.93 : 0.82) * g.fade;
+      const pulse = still ? 0 : Math.sin(now * 2.4) * 0.12;
+      g.halo.position.set(g.x, 0.004, g.z);
+      g.halo.scale.setScalar(g.size * 3.1 * (1 + pulse * 0.3) * Math.max(0.001, g.grow));
+      g.halo.material.opacity = (g.state === 'awake' ? 0.8 + pulse : asleep ? 0.16 : 0.34) * g.fade;
+    }
+
+    // Silueta en pantalla, para que nada quede encima ni debajo.
+    _ghostShape(h) {
+      const g = h.ghost, at = h.group.position;
+      const [x, y] = this._toPx(at.x, 0, at.z);
+      const px = this._toPx(at.x + g.size, 0, at.z)[0] - x;
+      const w = px * 0.86, t = px * 1.06;
+      return [[x - w, y - t], [x + w, y - t], [x + w, y + t], [x - w, y + t]];
+    }
+
+    _ghostHolders() {
+      return [...this.seats.values(), this.me].filter((h) => h?.ghost);
+    }
+
+    _floatGhosts() {
+      if (this.ghostTimer || reduceMotion || this.lost || this.disposed || !this._ghostHolders().length) return;
+      // Con la pestaña oculta requestAnimationFrame no corre, así que esto también se detiene.
+      this.ghostTimer = setTimeout(() => {
+        this.ghostTimer = 0;
+        if (this.disposed) return;
+        for (const h of this._ghostHolders()) this._poseGhost(h);
+        this.requestRender();
+      }, this.fx?.live ? GHOST_FRAME_MS * 3 : GHOST_FRAME_MS);
+    }
+
+    // Anima un fantasma. Solo manda la última animación pedida.
+    _ghostAct(h, ms, step, done) {
+      const g = h.ghost, id = g.act = (g.act || 0) + 1;
+      g.busy = 1;
+      this._tween(ms, 0, (t) => {
+        if (h.ghost !== g || g.act !== id) return;
+        step(g, t);
+        this._poseGhost(h);
+      }, () => {
+        if (h.ghost !== g || g.act !== id) return;
+        Object.assign(g, { busy: 0, flying: false, grow: 1, x: 0, y: 0, z: 0, roll: 0, spin: 0, boo: 0, fade: 1 });
+        if (g.leaving) this._dropGhost(h); else this._poseGhost(h);
+        done?.();
+      });
+    }
+
+    // Sale del paño girando, donde estaba el cacho.
+    _raiseGhost(h) {
+      this._ghostAct(h, 1300, (g, t) => {
+        const k = easeOutCubic(Math.min(1, t * 1.35));
+        g.grow = k * (1 + 0.22 * Math.sin(Math.min(1, t * 1.35) * Math.PI));
+        g.spin = (1 - k) * Math.PI * 3 || 0.0001;
+        g.y = g.size * 0.9 * Math.sin(t * Math.PI) * (1 - t);
+        g.fade = Math.min(1, t * 2.5);
+        g.boo = 0.6 * Math.max(0, Math.sin((t - 0.45) / 0.4 * Math.PI)) * (t > 0.45 && t < 0.85 ? 1 : 0);
+      });
+    }
+
+    // Le tiran algo: da una vuelta entera, sorprendido.
+    _ghostHit(h) {
+      if (!h?.ghost || h.ghost.busy) return;
+      this._ghostAct(h, 700, (g, t) => {
+        g.spin = easeOutCubic(t) * Math.PI * 2 || 0.0001;
+        g.boo = Math.sin(t * Math.PI) * 0.7;
+        g.y = g.size * 0.35 * Math.sin(t * Math.PI);
+      });
+    }
+
+    // Falló en secreto: dice que no con la cabeza. Solo se llama para el propio fantasma.
+    ghostFail() {
+      if (reduceMotion || !this.me?.ghost) return;
+      this._ghostAct(this.me, 900, (g, t) => {
+        g.spin = Math.sin(t * Math.PI * 6) * 0.7 * (1 - t) || 0.0001;
+        g.grow = 1 - 0.18 * Math.sin(t * Math.PI);
+        g.fade = 1 - 0.4 * Math.sin(t * Math.PI);
+      });
+    }
+
+    // El fantasma de `from` vuela hasta `to`, lo asusta y vuelve. false: no se pudo (versión 2D).
+    ghostScare(from, to, { onHit } = {}) {
+      const h = from === null ? this.me : this.seats.get(from);
+      const target = to === null ? this.me : this.seats.get(to);
+      if (reduceMotion || !h?.ghost || !target || h === target) return false;
+      const a = h.group.position, b = target.group.position, size = h.ghost.size;
+      const dx = b.x - a.x, dz = b.z - a.z, dist = Math.hypot(dx, dz) || 1;
+      // Frena justo antes de su víctima: no le tapa los dados.
+      const reach = Math.max(0, dist - size * 1.3 - (to === null ? this.layout.die * 2 : target.dieSize * 1.5)) / dist;
+      let struck = false;
+      h.ghost.flying = true;
+      this._ghostAct(h, 2300, (g, t) => {
+        const go = t < 0.12 ? 0 : t < 0.4 ? easeInOutQuad((t - 0.12) / 0.28) : t < 0.66 ? 1 : 1 - easeInOutQuad((t - 0.66) / 0.34);
+        g.x = dx * reach * go;
+        g.z = dz * reach * go;
+        g.y = size * 0.9 * Math.sin(go * Math.PI);
+        const lean = Math.sign(dx || 1) * -0.35;
+        g.roll = t < 0.4 ? lean * Math.sin(Math.min(1, t / 0.4) * Math.PI) : t > 0.66 ? -lean * Math.sin((t - 0.66) / 0.34 * Math.PI) : 0;
+        g.spin = 0.0001;
+        const boo = t < 0.4 || t > 0.68 ? 0 : Math.sin((t - 0.4) / 0.28 * Math.PI);
+        g.boo = Math.min(1, boo * 1.6);
+        g.grow = (t < 0.12 ? 1 - 0.18 * Math.sin(t / 0.12 * Math.PI) : 1) + 0.42 * Math.min(1, boo * 1.5);
+        if (boo) g.x += Math.sin(t * 190) * size * 0.05;
+        if (!struck && t >= 0.43) {
+          struck = true;
+          this._jolt(to === null ? null : target, new this.T.Vector3(dz / dist, 0, -dx / dist));
+          onHit?.();
+        }
+      });
+      return true;
+    }
+
+    // ── Gestos ──
+    // Un puñetazo en la mesa: todo salta, primero lo más cercano. `pid` null: yo.
+    knock(pid, { avoid = [], onHit } = {}) {
+      const T = this.T, L = this.layout;
+      const seat = pid === null ? this.me : this.seats.get(pid);
+      const fx = this.fxFailed || reduceMotion || !L || !seat ? null : this._emojiLayer();
+      if (!fx) return false;
+      const size = L.die * 1.4, from = seat.group.position;
+      const spot = this._landingSpot(from, pid === null ? L.die : seat.dieSize, size * 1.3, avoid);
+      const fist = this._emojiMesh('✊');
+      const ringMat = new T.MeshBasicMaterial({ color: 0xffd58a, transparent: true, side: T.DoubleSide, depthWrite: false });
+      this.ringGeo ||= new T.LatheGeometry([new T.Vector2(0.94, 0), new T.Vector2(1, 0)], 64);
+      const waves = [0, 1].map(() => {
+        const m = new T.Mesh(this.ringGeo, ringMat);
+        m.visible = false;
+        m.position.set(spot.x, 0.007, spot.z);
+        this.scene.add(m);
+        return m;
+      });
+      fx.scene.add(fist);
+      fx.live++;
+      fx.canvas.hidden = false;
+      const total = 1150, HITS = [260, 620];
+      let hits = 0;
+      this._tween(total, 0, (p) => {
+        const ms = p * total;
+        // Sube, cae, vuelve a subir y cae otra vez.
+        const up = ms < HITS[0] ? 1 - (ms / HITS[0]) ** 3 : ms < HITS[1] ? Math.sin((ms - HITS[0]) / (HITS[1] - HITS[0]) * Math.PI) * 0.7 : 0;
+        const grow = Math.min(1, ms / 120) * (1 - easeInOutQuad(Math.max(0, (ms - 850) / 300)));
+        const s = size * Math.max(0.001, grow);
+        fist.scale.set(s, s, s);
+        fist.quaternion.copy(this.camera.quaternion);
+        // Sube hacia la cámara: así en el borde de la pantalla no se sale.
+        const y = size * (0.55 + up * 1.7), k = y / this.camera.position.y;
+        fist.position.set(spot.x * (1 - k), y, spot.z);
+        while (hits < 2 && ms >= HITS[hits]) {
+          this._ripple(spot, hits ? 1 : 0.7);
+          onHit?.(hits);
+          hits++;
+        }
+        waves.forEach((m, i) => {
+          const t = (ms - HITS[i]) / 520;
+          m.visible = t > 0 && t < 1;
+          m.scale.setScalar(size * (0.6 + 2.8 * easeOutCubic(Math.max(0, Math.min(1, t)))));
+        });
+        const t = (ms - HITS[hits > 1 ? 1 : 0]) / 520;
+        ringMat.opacity = 0.75 * Math.max(0, Math.min(1, 1 - t));
+        this.dirty = true;
+      }, () => {
+        for (const m of waves) this.scene.remove(m);
+        ringMat.dispose();
+        fx.scene.remove(fist);
+        fx.live--;
+      }, 'fx');
+      return true;
+    }
+
+    // Lo que está sobre la mesa salta con el golpe, más tarde mientras más lejos.
+    _ripple(from, force) {
+      const L = this.layout;
+      const hop = (x, z, size, move) => {
+        const far = Math.hypot(x - from.x, z - from.z) / L.rx;
+        this._tween(330, far * 170, (t) => move(Math.sin(t * Math.PI) * size * 0.5 * force * Math.max(0.35, 1 - far * 0.5)), () => move(0));
+      };
+      for (const s of this.seats.values()) {
+        const { x, z } = s.group.position;
+        if (s.hasCup) hop(x, z, s.dieSize, (y) => { s.cup.position.y = y / (s.dieSize * 1.15); });
+        for (const d of [...s.dice, ...s.lost]) hop(x, z, s.dieSize, (y) => { d.position.y = y; });
+        this._ghostHit(s);
+      }
+      for (const d of [...this.myDice, ...(this.myLost?.lost || [])]) hop(0, L.myZ, L.die, (y) => { d.position.y = y; });
+      this._ghostHit(this.me);
+    }
+
+    // Agita su cacho; los míos, a la vista, dan una vuelta y caen en el mismo número.
+    rattle(pid) {
+      const seat = pid === null ? null : this.seats.get(pid);
+      if (reduceMotion || (pid !== null && !seat?.hasCup) || (pid === null && !this.myDice.length)) return false;
+      if (seat) {
+        const id = seat.joltId = (seat.joltId || 0) + 1;
+        this._tween(900, 0, (t) => {
+          if (seat.joltId !== id) return;
+          const calm = Math.min(1, t * 6) * Math.min(1, (1 - t) * 4);
+          seat.cup.rotation.set(Math.sin(t * 44) * 0.17 * calm, 0, Math.cos(t * 37) * 0.17 * calm);
+          seat.cup.position.y = Math.abs(Math.sin(t * Math.PI * 5)) * 0.2 * calm;
+        }, () => {
+          if (seat.joltId !== id) return;
+          seat.cup.rotation.set(0, 0, 0);
+          seat.cup.position.y = 0;
+        });
+        return true;
+      }
+      const T = this.T, spin = new T.Quaternion(), axis = new T.Vector3(1, 0, 0);
+      this.myDice.forEach((d, i) => {
+        const { mesh, shadow, size } = d.userData;
+        if (d.userData.rolling) return;
+        const base = mesh.quaternion.clone(), id = d.userData.rollId = (d.userData.rollId || 0) + 1;
+        d.userData.rolling = true;
+        this._tween(560, i * 55, (t) => {
+          if (d.userData.rollId !== id) return;
+          mesh.position.y = size / 2 + Math.sin(t * Math.PI) * size * 1.1;
+          mesh.quaternion.copy(base).premultiply(spin.setFromAxisAngle(axis, -easeInOutQuad(t) * Math.PI * 2));
+          shadow.scale.setScalar(size * 1.7 * (1 - 0.35 * Math.sin(t * Math.PI)));
+        }, () => {
+          if (d.userData.rollId !== id) return;
+          mesh.position.y = size / 2;
+          mesh.quaternion.copy(base);
+          shadow.scale.setScalar(size * 1.7);
+          d.userData.rolling = false;
+        });
+      });
+      return true;
+    }
+
+    // Dos ojos caen al lado de alguien y se quedan mirándolo.
+    stare(from, to, { avoid = [], onHit } = {}) {
+      const T = this.T, L = this.layout;
+      const target = to === null ? this.me : this.seats.get(to);
+      const source = from === null ? this.me : this.seats.get(from);
+      const fx = this.fxFailed || reduceMotion || !L || !target ? null : this._emojiLayer();
+      if (!fx) return false;
+      const at = target.group.position, size = L.die * (isCompact() ? 1.5 : 1.6);
+      const spot = this._landingSpot(at, to === null ? L.die : target.dieSize, size * 1.25, avoid);
+      const start = (source ? source.group.position : new T.Vector3(0, 0, L.cz + L.rz)).clone().setY(L.die * 1.5);
+      const { ball, ink, glint } = this._ghostParts();
+      this.lidGeo ||= new T.LatheGeometry(Array.from({ length: 9 }, (_, i) =>
+        new T.Vector2(Math.max(0, Math.cos(i / 16 * Math.PI)), Math.sin(i / 16 * Math.PI))), 24);
+      this.eyeMats ||= {
+        white: new T.MeshPhongMaterial({ color: 0xffffff, shininess: 90, specular: 0x555555 }),
+        iris: new T.MeshPhongMaterial({ color: 0x2f7fd6, shininess: 60, specular: 0x222222 }),
+        lid: new T.MeshPhongMaterial({ color: 0xd99a6c, shininess: 20, specular: 0x111111, side: T.DoubleSide }),
+      };
+      const pair = new T.Group();
+      const eyes = [-1, 1].map((side) => {
+        const eye = new T.Group(), look = new T.Group();
+        const put = (mat, z, s, parent, x = 0, y = 0) => {
+          const m = new T.Mesh(ball, mat);
+          m.position.set(x, y, z);
+          m.scale.set(...s);
+          parent.add(m);
+          return m;
+        };
+        put(this.eyeMats.white, 0, [0.27, 0.31, 0.27], eye);
+        put(this.eyeMats.iris, 0.2, [0.15, 0.17, 0.1], look);
+        put(ink, 0.255, [0.085, 0.1, 0.062], look);
+        put(glint, 0.3, [0.03, 0.035, 0.03], look, 0.035, 0.05);
+        // Media esfera que gira sobre el ojo: mirando atrás está abierto, al frente cerrado.
+        const lid = new T.Mesh(this.lidGeo, this.eyeMats.lid);
+        lid.scale.set(0.3, 0.335, 0.335);
+        eye.add(lid);
+        eye.add(look);
+        eye.position.x = side * 0.29;
+        pair.add(eye);
+        return { look, lid };
+      });
+      // Hacia dónde está su víctima, visto en pantalla.
+      const [sx, sy] = this._toPx(spot.x, 0, spot.z), [tx, ty] = this._toPx(at.x, 0, at.z);
+      const len = Math.hypot(tx - sx, ty - sy) || 1, gx = (tx - sx) / len, gy = (ty - sy) / len;
+      fx.scene.add(pair);
+      fx.live++;
+      fx.canvas.hidden = false;
+      const total = 2700, FLY = 480;
+      let landed = false;
+      this._tween(total, 0, (p) => {
+        const ms = p * total, t = Math.min(1, ms / FLY), stay = ms - FLY;
+        pair.position.copy(start).lerp(new T.Vector3(spot.x, size * 0.4, spot.z), easeInOutQuad(t));
+        pair.position.y += L.die * 9 * t * (1 - t) * 0.6 + (stay > 0 ? Math.abs(Math.sin(Math.min(1, stay / 260) * Math.PI)) * size * 0.18 : 0);
+        pair.quaternion.copy(this.camera.quaternion);
+        if (t >= 1 && !landed) { landed = true; onHit?.(); }
+        const out = 1 - easeInOutQuad(Math.max(0, (ms - (total - 260)) / 260));
+        pair.scale.setScalar(size * Math.max(0.001, Math.min(1, 0.3 + t) * out));
+        // Mira al frente, pestañea y recién ahí clava la vista.
+        const lock = easeInOutQuad(Math.max(0, Math.min(1, (stay - 420) / 180)));
+        const blink = Math.max(0, 1 - Math.abs(stay - 400) / 110, 1 - Math.abs(stay - 1500) / 90);
+        const squint = lock * 0.3;
+        for (const e of eyes) {
+          e.look.rotation.set(gy * 0.72 * lock, gx * 0.72 * lock, 0);
+          const shut = Math.max(blink, squint);
+          e.lid.visible = shut > 0.02;
+          e.lid.rotation.x = (shut - 0.5) * Math.PI;
+        }
+      }, () => {
+        fx.scene.remove(pair);
+        fx.live--;
+      }, 'fx');
+      return true;
     }
 
     // ── Sentido de la ronda ──
@@ -1674,7 +2113,7 @@
           }
         }
       }
-      if (this.myDice.length) {
+      if (this.myDice.length || this.me?.ghost) {
         const c = new this.T.Vector3(0, 0, L.myZ);
         const [mx, my] = this.groundToScreen(c);
         c.x = L.die;
@@ -1708,7 +2147,7 @@
     throwEmoji(from, to, emoji, { avoid = [], onHit } = {}) {
       const T = this.T, L = this.layout;
       const target = to === null ? null : this.seats.get(to);
-      if (reduceMotion || !L || target === undefined || (to === null && !this.myDice.length)) return false;
+      if (reduceMotion || !L || target === undefined || (to === null && !this.myDice.length && !this.me?.ghost)) return false;
       const source = from === null ? null : this.seats.get(from);
       const fx = this.fxFailed ? null : this._emojiLayer();
       if (!fx) return false;
@@ -1826,6 +2265,7 @@
     _jolt(seat, axis) {
       const dice = seat ? seat.dice : this.myDice;
       const id = seat ? (seat.joltId = (seat.joltId || 0) + 1) : 0;
+      this._ghostHit(seat || this.me);
       this._tween(420, 0, (t) => {
         const wave = Math.sin(t * Math.PI * 3) * (1 - t);
         if (seat && seat.joltId === id) seat.cup.rotation.set(axis.x * wave * 0.32, 0, axis.z * wave * 0.32);
@@ -1886,9 +2326,11 @@
         this.dirty = false;
       }
       if (this.tweens.length) this.raf = requestAnimationFrame(() => this._frame());
+      this._floatGhosts();
     }
 
     dispose() {
+      clearTimeout(this.ghostTimer);
       cancelAnimationFrame(this.raf);
       this.raf = 0;
       this.disposed = true;
@@ -1908,6 +2350,7 @@
     supported: webglAvailable(),
     enabled: loadPref(),
     onChange: null,   // (activa: boolean) => void
+    onGhostRise: null, // sale un fantasma nuevo
     _host: null,
     _scene: null,
     _loading: null,
@@ -1961,6 +2404,13 @@
     showsLabel() { return this.isActive() && !!this._scene.label?.visible; },
 
     celebrate(pid) { if (this.isActive()) this._scene.celebrate(pid); },
+
+    // Gestos y fantasmas. Devuelven false si no se pueden ver aquí (se usa la versión 2D).
+    ghostScare(from, to, opts) { return this.isActive() && this._scene.ghostScare(from, to, opts); },
+    ghostFail() { if (this.isActive()) this._scene.ghostFail(); },
+    knock(pid, opts) { return this.isActive() && this._scene.knock(pid, opts); },
+    rattle(pid) { return this.isActive() && this._scene.rattle(pid); },
+    stare(from, to, opts) { return this.isActive() && this._scene.stare(from, to, opts); },
 
     feltColors: GREEN_FELT,
     setFelt(colors) {
