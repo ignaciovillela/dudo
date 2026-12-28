@@ -138,6 +138,14 @@
           </button>
         </div>
 
+        <div id="lp-return" class="lp-return" style="display:none" role="status">
+          <div>
+            <strong>Tienes una partida en curso</strong>
+            <span id="lp-return-text"></span>
+          </div>
+          <button id="btn-return" class="btn btn-gold" type="button">Volver</button>
+        </div>
+
         <div class="field-group">
           <label for="inp-name"><i class="fa-regular fa-user" aria-hidden="true"></i> Tu nombre</label>
           <input id="inp-name" type="text" placeholder="¿Cómo te llaman?" maxlength="20"
@@ -491,6 +499,9 @@
         <div class="elim-icon">💀</div>
         <p class="elim-title">Eliminado</p>
         <p class="elim-sub">Puedes seguir viendo la partida.</p>
+        <button id="btn-fast-forward" class="btn btn-fast" type="button" onclick="sendFastForward()" style="display:none">
+          <i class="fa-solid fa-forward" aria-hidden="true"></i> <span>Terminar rápido</span>
+        </button>
         <div id="ghost-cooldown" class="ghost-cooldown" style="display:none"></div>
         <div id="ghost-action-btns" class="ghost-action-btns" style="display:none">
           <button id="ghost-btn-dudo" class="btn btn-ghost" onclick="sendGhostDudo()"><i class="fa-solid fa-triangle-exclamation"></i> Dudo Fantasma</button>
@@ -547,6 +558,10 @@
     <h2 id="go-title" class="go-title"></h2>
     <p id="go-winner" class="go-winner"></p>
     <p id="go-xp" class="go-xp"></p>
+    <section id="go-records" class="go-moments" style="display:none" aria-label="Récords nuevos">
+      <h3 class="go-moments-heading">¡Récord personal!</h3>
+      <ul class="records"></ul>
+    </section>
     <section id="go-highlights" class="go-moments" style="display:none" aria-label="Momentos de la partida">
       <h3 class="go-moments-heading">Momentos de la partida</h3>
       <ul class="go-moments-list"></ul>
@@ -605,11 +620,16 @@
 </div>
 
 <div id="stats-modal" class="stats-modal" style="display:none">
-  <div class="stats-box">
-    <h2>📊 Mis stats</h2>
-    <table class="stats-table">
-      <tbody id="stats-table-body"></tbody>
-    </table>
+  <div class="stats-box stats-box--scroll" role="dialog" aria-modal="true" aria-labelledby="stats-title">
+    <h2 id="stats-title">Mis estadísticas</h2>
+    <div class="stats-scroll">
+      <table class="stats-table">
+        <tbody id="stats-table-body"></tbody>
+      </table>
+      <h3 class="records-heading">Récords personales</h3>
+      <p id="records-note" class="records-note"></p>
+      <ul id="records-list" class="records"></ul>
+    </div>
     <button class="btn btn-gold" type="button" onclick="closeStatsModal()">Cerrar</button>
   </div>
 </div>

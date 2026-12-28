@@ -154,6 +154,14 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        7,
+        f"""
+        -- Récords personales entre partidas: {{tipo: {{score, detail, date}}}}
+        ALTER TABLE {_SCHEMA}.players
+            ADD COLUMN IF NOT EXISTS records JSONB NOT NULL DEFAULT '{{}}'::jsonb;
+        """,
+    ),
 ]
 
 

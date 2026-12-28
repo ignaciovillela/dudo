@@ -22,6 +22,12 @@ if TYPE_CHECKING:
 
 MAX_TITLES = 6
 
+# Dudar algo casi imposible no es heroico: pide al menos esta probabilidad de ser cierta.
+MIN_HEROIC_PROB = 0.25
+
+# Los récords le hablan a su dueño; los momentos de la partida, a toda la mesa.
+_SECOND_PERSON = {"Apostó": "Apostaste", "Dudó": "Dudaste", "Calzó": "Calzaste", "Volvió": "Volviste"}
+
 
 def _p_match(game: "Game", face: int) -> float:
     """Los ases son comodines, salvo en la ronda de obligado."""
@@ -64,7 +70,12 @@ def _add(counter: dict, pid: str, amount=1) -> None:
 
 
 def _keep(game: "Game", kind: str, score: float, pid: str, name: str, detail: str) -> None:
-    """Guarda el momento solo si supera al mejor de su tipo (mayor score gana)."""
+    """Guarda el momento solo si supera al mejor de su tipo (mayor score gana), tanto
+    en la partida como entre los del propio jugador."""
+    own = game.personal_bests.setdefault(pid, {})
+    if kind not in own or own[kind]["score"] < score:
+        verb, _, rest = detail.partition(" ")
+        own[kind] = {"score": score, "detail": f"{_SECOND_PERSON.get(verb, verb)} {rest}"}
     best = game.highlights.get(kind)
     if best and best["score"] >= score:
         return
@@ -112,8 +123,9 @@ def record_challenge(game: "Game", result) -> None:
 
     if isinstance(result, DudoBidResult) and not result.bid_holds:
         prob = prob_at_least(game, pid, challenged)
-        _keep(game, "dudo", prob, pid, name,
-              f"Dudó {_bid_text(challenged)} cuando tenía {_percent(prob)} de ser cierta")
+        if prob >= MIN_HEROIC_PROB:
+            _keep(game, "dudo", prob, pid, name,
+                  f"Dudó {_bid_text(challenged)} cuando tenía {_percent(prob)} de ser cierta")
 
     if isinstance(result, CalzoResult) and result.exact:
         prob = prob_exact(game, pid, challenged)
@@ -146,6 +158,46 @@ def build_highlights(game: "Game") -> list[dict]:
                 **{k: v for k, v in best.items() if k != "score"},
             })
     return items
+
+
+# Récords que se guardan entre partidas (ver manager._persist_records).
+RECORD_KINDS = ("bluff", "dudo", "calzo", "ghost", "streak", "taken", "fastest")
+
+
+def build_records(game: "Game", winner_id: str | None, rivals: int) -> dict[str, dict]:
+    """anon_id → {tipo: {"score", "detail"}} con lo mejor de cada persona en esta partida."""
+    records: dict[str, dict] = {}
+    for pid, player in game.players.items():
+        if player.is_bot or not player.anon_id:
+            continue
+        own = {k: dict(v) for k, v in game.personal_bests.get(pid, {}).items()}
+        streak = game.best_streaks.get(pid, 0)
+        if streak >= 2:
+            own["streak"] = {"score": streak, "detail": f"{streak} desafíos acertados seguidos"}
+        taken = game.dice_taken.get(pid, 0)
+        if taken:
+            own["taken"] = {"score": taken,
+                            "detail": f"{taken} dado{'s' if taken != 1 else ''} en una partida"}
+        if pid == winner_id and rivals > 0:
+            rounds = game.round_number
+            own["fastest"] = {
+                "score": -rounds,
+                "detail": f"Ganaste en {rounds} ronda{'s' if rounds != 1 else ''} "
+                          f"contra {rivals} rival{'es' if rivals != 1 else ''}",
+            }
+        if own:
+            records[player.anon_id] = own
+    return records
+
+
+def merge_records(saved: dict, new: dict, today: str) -> dict:
+    """Une los récords guardados con los de una partida; a igual puntaje se queda el antiguo."""
+    merged = dict(saved)
+    for kind, record in new.items():
+        old = merged.get(kind)
+        if kind in RECORD_KINDS and (not old or record["score"] > old["score"]):
+            merged[kind] = {**record, "date": today}
+    return merged
 
 
 def build_titles(game: "Game") -> list[dict]:

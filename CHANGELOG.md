@@ -16,6 +16,26 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.7.0] - 2026-12-28
+
+### Added
+- **Terminar rápido**: si te eliminan y en la mesa solo quedan bots, un botón acelera el resto de la partida.
+- **Récords personales** entre partidas (mayor mentira sobrevivida, dudo más heroico, calzo más improbable, mejor racha, más dados quitados, victoria más rápida y regreso más largo). Se ven en «Mis estadísticas», y el fin de la partida avisa cuando superas uno. Migración 7: columna `players.records`.
+- **Volver a la partida**: si se cerró la pestaña a mitad de una partida, la portada ofrece volver mientras el asiento siga guardado.
+- El resultado de cada desafío dice qué tan buena era la jugada con lo que sabías («Tenías 77% de acertar», «Tu apuesta tenía 35% de ser cierta»).
+
+### Changed
+- «Mis estadísticas» muestra aciertos sobre el total, y «Dudo más heroico» exige que la apuesta tuviera al menos 25% de ser cierta.
+- En escritorio, el cartel «¡Dudo!» ya no asoma detrás del resumen; en el celular, los avisos no tapan la cuenta regresiva.
+
+### Fixed
+- En las rondas de obligado no aparecía la probabilidad. Ahora se calcula con lo que cada uno ve: los dados ajenos en póker indio, o ninguno si nadie ve.
+- Los espectadores sumaban partidas, logros y XP; los eliminados, XP por rondas que no jugaban.
+- El logro «Sobreviviente» se daba aunque hubieras perdido dados y los recuperaras.
+- Quien se desconectaba y volvía a mitad de ronda podía traer los dados de una ronda anterior, incluso más de los que le quedaban.
+- Al reconectar, el reloj del turno partía completo en vez de mostrar el tiempo que quedaba.
+- Las jugadas automáticas por tiempo no se guardaban, y sus pasos no contaban en las estadísticas.
+
 ## [0.6.0] - 2026-12-27
 
 ### Added

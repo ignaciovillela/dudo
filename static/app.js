@@ -229,6 +229,7 @@ const S = {
   currentPid:     null,
   currentBid:     null,
   activePaso:     null,  // {player_id, player_name} si la acción activa es un paso
+  fastForward:    false, // los bots están terminando a velocidad rápida
   hasPassed:      false, // si yo ya pasé en esta ronda
   ghostCooldown:  0,     // rondas restantes para gavilán fantasma
   ghostFailures:  0,     // fallos fantasma acumulados
@@ -938,30 +939,82 @@ function renderStatsModal() {
   const body = document.getElementById('stats-table-body');
   if (!body) return;
   const s = loadStats();
+  const rate = (ok, fail) => ok + fail ? `${ok} de ${ok + fail} (${ratio(ok, fail)})` : '—';
   const rows = [
-    ['Partidas jugadas', String(s.gamesPlayed)],
-    ['Partidas ganadas / no-perdedor', String(s.gamesWon)],
+    ['Partidas ganadas', rate(s.gamesWon, Math.max(0, s.gamesPlayed - s.gamesWon))],
+    ['Dudos acertados', rate(s.dudoOk, s.dudoFail)],
+    ['Calzos acertados', rate(s.calzoOk, s.calzoFail)],
     ['Rondas jugadas', String(s.roundsPlayed)],
-    ['Dudos acertados', `${s.dudoOk} (${ratio(s.dudoOk, s.dudoFail)})`],
-    ['Dudos fallados', String(s.dudoFail)],
-    ['Calzos acertados', `${s.calzoOk} (${ratio(s.calzoOk, s.calzoFail)})`],
-    ['Calzos fallados', String(s.calzoFail)],
   ];
-  body.innerHTML = '';
-  for (const [label, value] of rows) {
+  body.replaceChildren(...rows.map(([label, value]) => {
     const tr = document.createElement('tr');
-    const tdLabel = document.createElement('td');
-    const tdValue = document.createElement('td');
-    tdLabel.textContent = label;
-    tdValue.textContent = value;
-    tr.appendChild(tdLabel);
-    tr.appendChild(tdValue);
-    body.appendChild(tr);
+    for (const text of [label, value]) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      tr.appendChild(td);
+    }
+    return tr;
+  }));
+}
+
+// Los calcula y guarda el servidor (game/highlights.py, RECORD_KINDS).
+const RECORDS = {
+  bluff:   ['🎭', 'Mayor mentira sobrevivida'],
+  dudo:    ['🦸', 'Dudo más heroico'],
+  calzo:   ['🎯', 'Calzo más improbable'],
+  streak:  ['🔥', 'Mejor racha'],
+  taken:   ['⚔️', 'Más dados quitados'],
+  fastest: ['⚡', 'Victoria más rápida'],
+  ghost:   ['👻', 'Regreso más largo'],
+};
+
+function recordItem({ kind, detail, date }) {
+  const [emoji, title] = RECORDS[kind];
+  const li = document.createElement('li');
+  li.className = 'record';
+  const add = (parent, tag, className, text) => {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  };
+  add(li, 'span', 'record-emoji', emoji).setAttribute('aria-hidden', 'true');
+  const body = document.createElement('div');
+  add(body, 'strong', 'record-title', title);
+  add(body, 'span', 'record-detail', detail);
+  li.appendChild(body);
+  if (date) {
+    const [y, m, d] = date.split('-').map(Number);
+    add(li, 'span', 'record-date', new Date(y, m - 1, d).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }));
+  }
+  return li;
+}
+
+async function renderRecords() {
+  const list = document.getElementById('records-list');
+  const note = document.getElementById('records-note');
+  if (!list || !note) return;
+  const show = (text, items = []) => {
+    note.textContent = text;
+    note.style.display = text ? '' : 'none';
+    list.replaceChildren(...items);
+  };
+  show('Cargando…');
+  try {
+    const res = await fetch(`/api/player/${encodeURIComponent(getOrCreateAnonId() || '')}`);
+    if (!res.ok) throw new Error(res.status);
+    const saved = (await res.json()).records || {};
+    const items = Object.keys(RECORDS).filter(k => saved[k]).map(k => recordItem({ kind: k, ...saved[k] }));
+    show(items.length ? '' : 'Termina una partida y aquí quedarán tus mejores jugadas.', items);
+  } catch (_) {
+    show('No se pudieron cargar tus récords. Intenta más tarde.');
   }
 }
 
 function openStatsModal() {
   renderStatsModal();
+  renderRecords();
   const modal = document.getElementById('stats-modal');
   if (modal) modal.style.display = 'flex';
 }
@@ -1828,6 +1881,8 @@ function handleMsg(msg) {
     ghost_failed:       onGhostFailed,
     obligado_choose:    onObligadoChoose,
     obligado_set:       onObligadoSet,
+    fast_forward:       onFastForward,
+    new_records:        onNewRecords,
   };
   const fn = H[msg.type];
   if (msg.type === 'joined' || msg.type === 'reconnected' || msg.type === 'joined_spectator') {
@@ -2296,6 +2351,7 @@ function onGameStarted(msg) {
   S.streaks = {};
   S.bestStreaks = {};
   S.currentPid = null;
+  S.fastForward = false;
   resetBidInputs();
   showScreen('game');
   applySpectatorMode();
@@ -2398,6 +2454,7 @@ function onTurn(msg) {
   updateDirectionIndicator();
   updateControls();
   renderOtherPlayers();
+  updateFastForward();
 
   if (isMe && !S.isSpectator) {
     playSfx('yourTurn');
@@ -2479,6 +2536,7 @@ function showDirectionEffect(dir) {
 }
 
 function onReveal(msg) {
+  const odds = challengeOdds(msg); // antes de tocar los dados en juego
   playSfxFor('reveal', msg.challenger_id);
   stopTurnCountdown();
   S.phase = 'reveal';
@@ -2617,7 +2675,7 @@ function onReveal(msg) {
   });
   const resultClass = result.endsWith('_CORRECTO') ? 'win' : 'lose';
 
-  renderRevealResult(msg);
+  renderRevealResult(msg, odds);
 
   log(resultText, resultClass);
 
@@ -2633,8 +2691,8 @@ function onReveal(msg) {
 
 function onNewRound(msg) {
   stopTurnCountdown();
-  // Award 1 XP for surviving the previous round (skip on round 1 start)
-  if (S.roundNum > 0) {
+  // 1 XP por sobrevivir la ronda anterior: solo a quien sigue con dados.
+  if (S.roundNum > 0 && !S.isSpectator && (S.players[S.playerId]?.dice_count ?? 0) > 0) {
     awardRoundXp();
   }
   S.roundNum      = msg.round_number;
@@ -2784,6 +2842,41 @@ function onEliminated(msg) {  if (S.players[msg.player_id])
   if (msg.player_id === S.playerId) applyEliminatedMode(true);
 }
 
+// Suma la partida terminada a mis estadísticas, logros y XP.
+function recordFinishedGame(msg, won) {
+  const stats = loadStats();
+  stats.gamesPlayed += 1;
+  stats.roundsPlayed += Math.max(1, S.roundNum || 0);
+  if (won) stats.gamesWon += 1;
+  for (const key of ['dudoOk', 'dudoFail', 'calzoOk', 'calzoFail']) stats[key] += S.pendingStats[key];
+  saveStats(stats);
+
+  const lost = msg.player_stats?.[S.playerId]?.dice_lost ?? 0;
+  checkAchievements({
+    isGameOver: true,
+    won,
+    noDiceLost: lost === 0, // recuperarlos no cuenta: hay que no perder ninguno
+    myDiceCount: S.myDice.length || (S.players[S.playerId]?.dice_count ?? 0),
+    dudoOkThisGame: S.pendingStats.dudoOk,
+    stats,
+    botOpponentDifficulties: Object.values(S.players)
+      .filter(p => p.is_bot && p.id !== S.playerId)
+      .map(p => p.bot_difficulty),
+  });
+
+  // Lo de cada desafío ya se sumó en el reveal: aquí va lo de terminar y ganar.
+  return awardGameOverXp({ won });
+}
+
+// Récords propios superados en la partida que acaba de terminar (llegan tras guardarse).
+function onNewRecords(msg) {
+  const section = document.getElementById('go-records');
+  const list = (msg.records || []).filter(r => RECORDS[r.kind]);
+  if (!section || !list.length) return;
+  section.querySelector('ul').replaceChildren(...list.map(recordItem));
+  section.style.display = '';
+}
+
 // ── GAME-OVER: standings / stats / achievements ──
 function onGameOver(msg) {
   stopTurnCountdown();
@@ -2791,6 +2884,7 @@ function onGameOver(msg) {
   // Se reinicia ahora y no al cerrar el overlay: mientras tanto otros pueden aceptar la revancha.
   for (const p of Object.values(S.players)) if (!p.is_bot) p.ready = false;
   renderMoments(msg);
+  document.getElementById('go-records').style.display = 'none';
   const isLoserMode = msg.result_mode === 'loser';
   const titleText = isLoserMode
     ? `═══ ${msg.loser_name} PERDIÓ ═══`
@@ -2799,39 +2893,9 @@ function onGameOver(msg) {
 
   const isWinner = !isLoserMode && msg.winner_id === S.playerId;
   const isLoser = isLoserMode && msg.loser_id === S.playerId;
-
-  const stats = loadStats();
-  stats.gamesPlayed += 1;
-  stats.roundsPlayed += Math.max(1, S.roundNum || 0);
-  if ((!isLoserMode && isWinner) || (isLoserMode && !isLoser)) {
-    stats.gamesWon += 1;
-  }
-  stats.dudoOk += S.pendingStats.dudoOk;
-  stats.dudoFail += S.pendingStats.dudoFail;
-  stats.calzoOk += S.pendingStats.calzoOk;
-  stats.calzoFail += S.pendingStats.calzoFail;
-  saveStats(stats);
-
-  const won = (!isLoserMode && isWinner) || (isLoserMode && !isLoser);
-  // Check game-over achievements
-  const myFinalDice = S.myDice.length || (S.players[S.playerId]?.dice_count ?? 0);
-  const noDiceLost = myFinalDice >= initialDice();
-  const botOpponentDifficulties = Object.values(S.players)
-    .filter(p => p.is_bot && p.id !== S.playerId)
-    .map(p => p.bot_difficulty);
-  checkAchievements({
-    isGameOver: true,
-    won,
-    noDiceLost,
-    myDiceCount: myFinalDice,
-    dudoOkThisGame: S.pendingStats.dudoOk,
-    stats,
-    botOpponentDifficulties,
-  });
-
-  // Award XP: base + win bonus (action XP was already saved during reveals)
-  const xpResult = awardGameOverXp({ won });
-
+  const won = isLoserMode ? !isLoser : isWinner;
+  // Mirar no es jugar: un espectador no suma partidas, logros ni XP.
+  const xpResult = S.isSpectator ? null : recordFinishedGame(msg, won);
   // Preparar el overlay ya, pero mostrarlo al terminar el countdown de reveal (7 s)
   const overlay = document.getElementById('game-over-overlay');
   if (isLoserMode) {
@@ -2845,11 +2909,11 @@ function onGameOver(msg) {
   }
 
   // Build XP summary to show in overlay
-  let xpLines = `+${xpResult.xpGained} XP`;
-  if (xpResult.newLevel > xpResult.oldLevel) {
+  let xpLines = xpResult ? `+${xpResult.xpGained} XP` : '';
+  if (xpResult && xpResult.newLevel > xpResult.oldLevel) {
     xpLines += ` · ¡Subiste al nivel ${xpResult.newLevel}!`;
   }
-  if (xpResult.unlockedEmojis.length > 0) {
+  if (xpResult?.unlockedEmojis.length > 0) {
     xpLines += ` · Desbloqueaste: ${xpResult.unlockedEmojis.join(' ')}`;
   }
   const goXp = document.getElementById('go-xp');
@@ -4285,6 +4349,7 @@ function triggerHitEffect(targetId) {
 function showReveal(msg) {
   renderRevealCount(msg);
   document.getElementById('reveal-overlay').style.display = 'flex';
+  document.body.classList.add('is-revealing');
 }
 
 // Backlog #18: resumen grande "Había N × pinta (se apostaron M)" con desglose pinta + ases.
@@ -4332,7 +4397,7 @@ function renderRevealCount(msg) {
 }
 
 // Qué pasó y qué significa para mí: "Dudaste a Sísifo y fallaste" / "Pierdes un dado".
-function renderRevealResult(msg) {
+function renderRevealResult(msg, odds = '') {
   const el = document.getElementById('reveal-result');
   if (!el) return;
   const me = S.isSpectator ? null : S.playerId;
@@ -4381,11 +4446,13 @@ function renderRevealResult(msg) {
   el.replaceChildren(
     line('rr-what', what),
     ...effects.map(e => line(`rr-effect${e.tone ? ` rr-${e.tone}` : ''}`, e.text)),
+    ...(odds ? [line('rr-odds', odds)] : []),
   );
 }
 
 function hideReveal() {
   document.getElementById('reveal-overlay').style.display = 'none';
+  document.body.classList.remove('is-revealing');
   const rc = document.getElementById('reveal-count');
   if (rc) { rc.style.display = 'none'; rc.replaceChildren(); }
   const r = document.getElementById('reveal-result');
@@ -5270,65 +5337,73 @@ function resetBidInputs() {
 }
 
 /**
- * Probabilidad de que haya AL MENOS `qty` dados mostrando `face` en la mesa,
- * dado lo que el jugador local ya sabe (sus propios dados).
- * Usa distribución binomial acumulada sobre los dados desconocidos.
- * face=1 (ases) es wildcard: p=1/3 por dado desconocido.
- * Para caras regulares (2-6): un dado desconocido lo muestra con p=1/6+1/6=2/6=1/3
- * cuando los ases también son comodines, o 1/6 cuando la ronda es "palilos" sin ases.
- * Simplificación: asumimos ases como wildcard siempre (regla estándar).
+ * Dados que conozco antes del reveal: los míos y, en póker indio, los ajenos.
+ * null si no estoy jugando (espectador o eliminado).
  */
-function bidProbability(qty, face, totalDice, myDice) {
-  if (!myDice || myDice.length === 0 || totalDice <= 0) return null;
-  // Dados propios que cuentan para esta cara
-  const wild    = !S.obligado;
-  const myCount = myDice.filter(d => d === face || (wild && face !== 1 && d === 1)).length;
-  const unknown = totalDice - myDice.length;
-  const need    = Math.max(0, qty - myCount);
+function knownDice() {
+  if (S.isSpectator || myDiceCount() <= 0) return null;
+  const mine = S.myDiceHidden ? [] : S.myDice;
+  return [...mine, ...Object.values(S.obligadoDice || {}).flat()];
+}
 
-  // Si ya tengo suficientes con los propios, es certeza
-  if (need <= 0) return 1.0;
-  // Si necesito más dados de los que existen como desconocidos, imposible
-  if (need > unknown) return 0.0;
-
-  // p por dado desconocido: ases=1/3 (1 cara), regular=2/6=1/3 (cara+ases)
-  const p = (face === 1 || !wild) ? 1/6 : 2/6;
-
-  // P(X >= need) = 1 - P(X <= need-1), X~Binomial(unknown, p)
-  // Calcular P(X <= need-1) sumando pmf
-  let cdf = 0;
-  let logP = Math.log(p), log1P = Math.log(1 - p);
-  // Precompute log binomial coefficients via log-gamma approximation
-  function logFactorial(n) {
-    if (n <= 1) return 0;
-    let s = 0;
-    for (let i = 2; i <= n; i++) s += Math.log(i);
-    return s;
+/**
+ * Probabilidad de una apuesta según lo que conozco: que haya AL MENOS `qty` dados de
+ * `face` o, con `exact`, justo esa cantidad (calzo). Binomial sobre los dados que no veo.
+ * Los ases son comodines para las demás pintas, salvo en el obligado.
+ */
+function bidProbability(qty, face, { exact = false } = {}) {
+  const known = knownDice();
+  if (!known || S.totalDice <= 0) return null;
+  const wild    = !S.obligado && face !== 1;
+  const need    = qty - known.filter(d => d === face || (wild && d === 1)).length;
+  const unknown = Math.max(0, S.totalDice - known.length);
+  const p       = wild ? 2 / 6 : 1 / 6;
+  let sum = 0;
+  let pmf = (1 - p) ** unknown; // P(X = 0); cada término sale del anterior
+  for (let k = 0; k <= unknown; k++) {
+    if (exact ? k === need : k >= need) sum += pmf;
+    pmf *= ((unknown - k) / (k + 1)) * (p / (1 - p));
   }
-  const logN = logFactorial(unknown);
-  for (let k = 0; k < need; k++) {
-    const logBinom = logN - logFactorial(k) - logFactorial(unknown - k);
-    const logPmf   = logBinom + k * logP + (unknown - k) * log1P;
-    cdf += Math.exp(logPmf);
+  return Math.min(1, sum);
+}
+
+function percentText(prob) {
+  const pct = prob * 100;
+  if (pct <= 0) return '0%';
+  if (pct < 1) return 'menos de 1%';
+  return pct > 99 && pct < 100 ? 'más de 99%' : `${Math.round(pct)}%`;
+}
+
+// Qué tan buena era la jugada con lo que yo sabía antes de destapar.
+function challengeOdds(msg) {
+  const bid = msg.bid;
+  if (!bid || msg.action === 'paso') return '';
+  if (msg.challenger_id === S.playerId) {
+    const p = bidProbability(bid.quantity, bid.face, { exact: msg.action === 'calzo' });
+    return p === null ? '' : `Tenías ${percentText(msg.action === 'calzo' ? p : 1 - p)} de acertar`;
   }
-  return Math.max(0, Math.min(1, 1 - cdf));
+  if (bid.player_id === S.playerId) {
+    const p = bidProbability(bid.quantity, bid.face);
+    return p === null ? '' : `Tu apuesta tenía ${percentText(p)} de ser cierta`;
+  }
+  return '';
 }
 
 function updateBidProb() {
   const el = document.getElementById('bid-prob');
   if (!el) return;
   const isMyTurn = S.currentPid === S.playerId && S.phase === 'playing';
-  if (!isMyTurn || !S.myDice || S.myDice.length === 0 || S.bidQty === null || S.bidFace === null) {
+  if (!isMyTurn || S.bidQty === null || S.bidFace === null) {
     el.style.display = 'none';
     return;
   }
-  const prob = bidProbability(S.bidQty, S.bidFace, S.totalDice, S.myDice);
+  const prob = bidProbability(S.bidQty, S.bidFace);
   if (prob === null) { el.style.display = 'none'; return; }
   const pct = prob * 100;
   // Color thresholds use rounded value
   const pctRound = Math.round(pct);
   // Format: 2 decimals if <1% or exactly 0, 1 decimal if <10%, otherwise integer
-  const pctStr = pct < 1 ? pct.toFixed(2) : pct < 10 ? pct.toFixed(1) : String(pctRound);
+  const pctStr = pct <= 0 ? '0' : pct < 1 ? pct.toFixed(2) : pct < 10 ? pct.toFixed(1) : String(pctRound);
   el.className = 'bid-prob ' + (pctRound >= 60 ? 'bid-prob-high' : pctRound >= 30 ? 'bid-prob-mid' : 'bid-prob-low');
   el.textContent = `${pctStr}%`;
   el.dataset.tooltip = 'Probabilidad estimada basada en tus dados y el total en juego. Es única para cada jugador pues depende de tu mano actual.';
@@ -5338,17 +5413,17 @@ function updateBidProb() {
 function updateCurrentBidProb() {
   const el = document.getElementById('current-bid-prob');
   if (!el) return;
-  if (!S.currentBid || !S.myDice || !S.myDice.length || !S.totalDice) {
+  if (!S.currentBid) {
     el.textContent = '';
     el.className = 'current-bid-prob';
     return;
   }
   const { quantity: qty, face } = S.currentBid;
-  const prob = bidProbability(qty, face, S.totalDice, S.myDice);
-  if (prob === null) { el.textContent = ''; return; }
+  const prob = bidProbability(qty, face);
+  if (prob === null) { el.textContent = ''; el.className = 'current-bid-prob'; return; }
   const pctRound = Math.round(prob * 100);
   const pct = prob * 100;
-  const pctStr = pct < 1 ? pct.toFixed(2) : pct < 10 ? pct.toFixed(1) : String(pctRound);
+  const pctStr = pct <= 0 ? '0' : pct < 1 ? pct.toFixed(2) : pct < 10 ? pct.toFixed(1) : String(pctRound);
   el.textContent = `${pctStr}%`;
   el.dataset.tooltip = 'Probabilidad estimada basada en tus dados y el total en juego. Es única para cada jugador pues depende de tu mano actual.';
   el.className = 'current-bid-prob ' + (pctRound >= 60 ? 'bid-prob-high' : pctRound >= 30 ? 'bid-prob-mid' : 'bid-prob-low');
@@ -5598,8 +5673,30 @@ function applyEliminatedMode(eliminated) {
   const elimPanel = document.getElementById('eliminated-panel');
   if (bidPanel)  bidPanel.style.display  = eliminated ? 'none' : '';
   if (elimPanel) elimPanel.style.display = eliminated ? 'flex' : 'none';
-  if (eliminated) updateEliminatedGhostUI();
+  if (eliminated) { updateEliminatedGhostUI(); updateFastForward(); }
   updateMyAreaGhostBadge();
+}
+
+// Sin personas con dados en la mesa, quien mira puede pedir que los bots terminen rápido.
+function updateFastForward() {
+  const btn = document.getElementById('btn-fast-forward');
+  if (!btn) return;
+  const alive = Object.values(S.players).filter(p => p.dice_count > 0 && p.connected);
+  const possible = !S.isSpectator && alive.length >= 2 && alive.every(p => p.is_bot);
+  btn.style.display = possible ? '' : 'none';
+  btn.disabled = S.fastForward;
+  btn.querySelector('span').textContent = S.fastForward ? 'Terminando rápido…' : 'Terminar rápido';
+}
+
+function sendFastForward() {
+  playSfx('click');
+  send({ type: 'fast_forward' });
+}
+
+function onFastForward(msg) {
+  S.fastForward = true;
+  updateFastForward();
+  log(`${S.players[msg.player_id]?.name || 'Un eliminado'} aceleró la partida`, 'system');
 }
 
 function updateMyAreaGhostBadge() {
@@ -5729,6 +5826,26 @@ function createRoom() {
   joinRoom();
 }
 
+// Se cerró la pestaña a mitad de partida: el asiento sigue guardado unos minutos.
+async function offerReturn(session) {
+  const box = document.getElementById('lp-return');
+  if (!box || !session?.room || !session.name || !S.anonId) return;
+  try {
+    const res = await fetch(`/api/room/${encodeURIComponent(session.room)}/seat/${encodeURIComponent(S.anonId)}`);
+    const seat = await res.json();
+    if (!seat.playing || S.roomId) return;
+    document.getElementById('lp-return-text').textContent = seat.dice > 0
+      ? `Ronda ${seat.round}, te ${seat.dice === 1 ? 'queda 1 dado' : `quedan ${seat.dice} dados`}`
+      : `Ronda ${seat.round}, puedes seguir mirando`;
+    document.getElementById('btn-return').onclick = () => {
+      box.style.display = 'none';
+      document.getElementById('inp-room').value = session.room;
+      joinRoom();
+    };
+    box.style.display = '';
+  } catch (_) { /* sin conexión: queda el formulario de siempre */ }
+}
+
 function joinRoom() {
   const name = document.getElementById('inp-name').value.trim();
   const roomEl = document.getElementById('inp-room');
@@ -5741,6 +5858,7 @@ function joinRoom() {
   S.roomId = room;
   // Guardar nombre inmediatamente, antes de conectar
   persistLobbyIdentity(name);
+  document.getElementById('lp-return').style.display = 'none';
   playSfx('click');
   setJoining(true);
   connect(room);
@@ -6556,6 +6674,7 @@ window.closeAudioManagerModal = closeAudioManagerModal;
 
   // Si se recargó la página estando en una sala, volver directo a ella.
   if (roomEl?.value && roomEl.value === getTabRoom() && nameEl?.value.trim()) joinRoom();
+  else offerReturn(session);
 })();
 
 // Desbloquea audio en la primera interacción del usuario (requisito del navegador).

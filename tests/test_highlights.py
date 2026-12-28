@@ -46,6 +46,9 @@ def test_most_heroic_dudo_keeps_the_most_likely_bid():
     game = make_game({"a": [2, 3], "b": [4, 5]})
     game.current_bid = bid(4, 6, "a")
     challenge(game, DudoAction, "b")
+    assert "dudo" not in game.highlights, "dudar algo imposible no es heroico"
+    game.current_bid = bid(1, 1, "a")
+    challenge(game, DudoAction, "b")
     easy = game.highlights["dudo"]["score"]
     game.current_bid = bid(1, 6, "a")
     challenge(game, DudoAction, "b")
