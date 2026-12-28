@@ -5001,3 +5001,55 @@ input.input-error {
 @media (max-width: 768px) and (max-height: 620px) and (orientation: portrait) {
   body.is-revealing .toast { padding: 4px 10px; font-size: 0.7rem; bottom: 2px; }
 }
+
+/* ── 0.9.0 ── */
+.reveal-foot { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 6px; min-height: 30px; }
+.reveal-foot .reveal-countdown { margin-top: 0; }
+.btn-reveal-next {
+  pointer-events: auto;
+  position: relative;
+  padding: 6px 14px;
+  border: 1px solid rgba(232,184,109,0.6);
+  border-radius: 999px;
+  background: rgba(232,184,109,0.14);
+  color: var(--gold);
+  font: 600 0.8rem/1.2 'Inter', sans-serif;
+  cursor: pointer;
+}
+.btn-reveal-next::after { content: ''; position: absolute; inset: -9px -8px; } /* área de toque de 44 px */
+.btn-reveal-next:hover:not(:disabled) { background: rgba(232,184,109,0.26); }
+.btn-reveal-next:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.btn-reveal-next:disabled { opacity: 0.65; cursor: default; }
+
+.obligado-options { display: grid; gap: 10px; margin: 4px 0 2px; }
+.obligado-option {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  text-align: left;
+  border: 1px solid rgba(232,184,109,0.4);
+  border-radius: 12px;
+  background: rgba(232,184,109,0.08);
+  color: var(--cream);
+  font: 400 0.88rem/1.35 'Inter', sans-serif;
+  cursor: pointer;
+}
+.obligado-option strong { color: var(--gold); font-size: 1rem; }
+.obligado-option:hover, .obligado-option:focus-visible { background: rgba(232,184,109,0.2); border-color: var(--gold); outline: none; }
+.obligado-note { font-size: 0.8rem; opacity: 0.8; }
+
+/* Quien acaba de perder su último dado se apaga recién en la ronda siguiente. */
+.player-card.eliminated.lost-die { opacity: 1; filter: none; }
+/* Flecha de cambio de sentido en 2D: transparente, para que se lea la apuesta. */
+.direction-overlay { opacity: 0.4; }
+/* Globos más chicos donde falta espacio: tapaban los dados al destapar. */
+@media (max-width: 768px), (max-height: 500px) {
+  .qc-bubble { padding: 4px 10px; font-size: 0.8rem; border-radius: 10px; }
+}
+
+.reveal-countdown { white-space: nowrap; }
+@media (max-height: 500px) and (orientation: landscape) {
+  .obligado-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.game-table .player-card .qc-bubble.below { bottom: auto; top: calc(100% + 6px); }

@@ -112,3 +112,45 @@ def test_automatic_pass_counts_and_leaves_the_next_clock_running(manager, monkey
         assert not manager.turn_timeout_tasks["test"].done(), "corre el reloj del siguiente"
     run(play())
     assert ws["a"].of_type("turn")[-1]["player_id"] == "a"
+
+
+def reveal_length(manager, monkeypatch, game, seen, wait=0.6):  # noqa: F811
+    """Cuánto dura el resultado si los de `seen` tocan «Seguir»."""
+    import asyncio
+    import game.manager as module
+    monkeypatch.setattr(module, "REVEAL_SECONDS", wait)
+
+    async def play():
+        start = time.monotonic()
+        task = asyncio.create_task(manager._new_round("test", game, next(iter(game.players))))
+        await asyncio.sleep(0.05)
+        for pid in seen:
+            await manager.handle_message("test", pid, {"type": "reveal_seen"})
+        await task
+        return time.monotonic() - start
+    return run(play())
+
+
+def test_result_ends_when_every_person_has_seen_it(manager, monkeypatch):  # noqa: F811
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5], "bot": [1, 1]}, current="a")
+    bots(game, "bot")
+    assert reveal_length(manager, monkeypatch, game, ["a", "b"]) < 0.4
+    assert ws["b"].of_type("reveal_seen")[0]["missing"] == 1
+    assert game.phase == "playing" and not manager.reveal_waits
+
+
+def test_one_person_cannot_rush_the_others(manager, monkeypatch):  # noqa: F811
+    game, _ = seat(manager, {"a": [2, 3], "b": [4, 5], "fuera": []}, current="a")
+    assert reveal_length(manager, monkeypatch, game, ["a", "a", "fuera"]) >= 0.6
+
+
+def test_absent_and_eliminated_people_do_not_hold_the_table(manager, monkeypatch):  # noqa: F811
+    game, _ = seat(manager, {"a": [2, 3], "b": [4, 5], "fuera": []}, current="a")
+    game.players["b"].connected = False
+    assert reveal_length(manager, monkeypatch, game, ["a"]) < 0.4
+
+
+def test_seen_outside_a_result_does_nothing(manager):  # noqa: F811
+    game, _ = seat(manager, {"a": [2, 3], "b": [4, 5]}, current="a")
+    run(manager.handle_message("test", "a", {"type": "reveal_seen"}))
+    assert game.phase == "playing" and game.round_number == 0
