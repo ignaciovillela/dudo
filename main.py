@@ -614,6 +614,15 @@ async def websocket_endpoint(websocket: WebSocket):
             await manager.disconnect(room_id, current_player_id)
 
 
+@route("/api/room/{room_id}/seat/{anon_id}")
+async def get_seat(request: Request):
+    """¿Esta persona tiene un asiento en una partida en curso? Solo ella conoce su anon_id."""
+    seat = manager.seat_in_progress(
+        normalize_room_id(request.path_params["room_id"]), request.path_params["anon_id"])
+    return JSONResponse({"playing": seat is not None, **(seat or {})},
+                        headers={"Cache-Control": "no-store"})
+
+
 @route("/api/player/{anon_id}")
 async def get_player(request: Request):
     """Return persistent stats for a player identified by their anonymous ID."""
@@ -629,7 +638,7 @@ async def get_player(request: Request):
                    games_played, games_won,
                    total_duelos, duelos_won,
                    total_calzas, calzas_hit,
-                   total_pasos, pasos_bluff
+                   total_pasos, pasos_bluff, records
             FROM players
             WHERE anon_id = $1
             """,
@@ -640,7 +649,7 @@ async def get_player(request: Request):
         return JSONResponse({"found": False, "error": "db_error"}, status_code=503)
     if row is None:
         return JSONResponse({"found": False})
-    return JSONResponse({"found": True, **dict(row)})
+    return JSONResponse({"found": True, **dict(row), "records": json.loads(row["records"] or "{}")})
 
 
 app = Starlette(

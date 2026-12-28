@@ -6,6 +6,7 @@ import random
 import re
 import time
 import uuid
+from datetime import date
 
 from starlette.websockets import WebSocket
 
@@ -15,7 +16,7 @@ from game import obligado
 from game.rules import RuleEngine
 from game.rules.base import GameOutcome
 from game.actions import CalzoAction, DudoAction, DudoBidResult, DudoPasoResult
-from game.highlights import build_highlights, build_titles, record_challenge
+from game.highlights import build_highlights, build_records, build_titles, merge_records, record_challenge
 import game.bot as bot_engine
 from game.db import get_pool
 from game.audio_clips import (
@@ -36,6 +37,10 @@ _QUICK_PHRASES_DATA = json.loads(
 # Tiempo que se espera a los jugadores que figuran conectados pero no tienen conexión
 # (reinicio del servidor o caída simultánea) antes de tratarlos como desconectados.
 _ABSENCE_SWEEP_SECONDS = 20
+
+# Ritmo de una partida acelerada (solo quedan bots y un eliminado pidió terminar rápido).
+_FAST_REVEAL_SECONDS = 2
+_FAST_DELAY_FACTOR = 0.12
 
 # Mensajes con frecuencia limitada (RATE_LIMIT_MS). Los de lobby (ready, start, reglas…)
 # quedan fuera: el cliente envía varios seguidos, por ejemplo al aceptar la revancha.
@@ -168,6 +173,7 @@ class GameManager:
                 "obligado_used": list(game.obligado_used),
                 "next_first_player": game.next_first_player,
                 "next_obligador": game.next_obligador,
+                "fast_forward": game.fast_forward,
                 "match_stats": {name: getattr(game, name) for name in MATCH_STAT_FIELDS},
             },
             "host": self.hosts.get(room_id),
@@ -220,6 +226,7 @@ class GameManager:
             obligado_used=set(gd.get("obligado_used", [])),
             next_first_player=gd.get("next_first_player", ""),
             next_obligador=gd.get("next_obligador", ""),
+            fast_forward=bool(gd.get("fast_forward", False)),
         )
         for name in MATCH_STAT_FIELDS:
             setattr(game, name, dict(gd.get("match_stats", {}).get(name) or {}))
@@ -483,6 +490,7 @@ class GameManager:
             "emoji":     self._h_emoji,
             "quick_chat": self._h_quick_chat,
             "audio_clip": self._h_audio_clip,
+            "fast_forward": self._h_fast_forward,
         }
         handler = handlers.get(msg_type)
         if handler:
@@ -536,6 +544,17 @@ class GameManager:
             if room_anon.get(spectator_id) == normalized:
                 return True
         return False
+
+    def seat_in_progress(self, room_id: str, anon_id: str | None) -> dict | None:
+        """Asiento de esta persona en una partida en curso a la que todavía puede volver."""
+        game = self.games.get(room_id)
+        normalized = normalize_anon_id(anon_id)
+        if not game or not normalized or game.phase not in {"playing", "reveal"}:
+            return None
+        for player in game.players.values():
+            if player.anon_id == normalized:
+                return {"round": game.round_number, "dice": player.dice_count}
+        return None
 
     async def notify_audio_clips_updated(self, room_id: str, anon_id: str) -> None:
         if room_id not in self.games:
@@ -677,7 +696,7 @@ class GameManager:
                 elif obligado.is_choosing(game):
                     await self._send(room_id, reconnect_id, self._obligado_choose_payload(game))
                 elif game.phase == "playing":
-                    await self._send(room_id, reconnect_id, self._turn_payload(game))
+                    await self._send(room_id, reconnect_id, self._turn_payload(game, resend=True))
             await self._persist_room_state(room_id)
             return
 
@@ -1356,7 +1375,7 @@ class GameManager:
                 "loser_id": result.loser_id,
                 "challenger_gained": result.challenger_gained,
                 "all_dice": game.all_dice_reveal(),
-                "reveal_seconds": REVEAL_SECONDS,
+                "reveal_seconds": self._reveal_seconds(game),
                 "ghost_revival": result.is_ghost,
             }
             await self._broadcast(room_id, reveal_payload)
@@ -1373,7 +1392,7 @@ class GameManager:
                 "loser_id": result.loser_id,
                 "challenger_gained": result.challenger_gained,
                 "all_dice": game.all_dice_reveal(),
-                "reveal_seconds": REVEAL_SECONDS,
+                "reveal_seconds": self._reveal_seconds(game),
                 "ghost_revival": result.is_ghost,
             }
             await self._broadcast(room_id, reveal_payload)
@@ -1453,7 +1472,7 @@ class GameManager:
             "challenger_gained": result.challenger_gained,
             "is_gavilan": result.is_gavilan,
             "all_dice": game.all_dice_reveal(),
-            "reveal_seconds": REVEAL_SECONDS,
+            "reveal_seconds": self._reveal_seconds(game),
             "ghost_revival": result.is_ghost,
         }
         await self._broadcast(room_id, calzo_payload)
@@ -1598,6 +1617,7 @@ class GameManager:
         game.ghost_cooldown = {}
         game.obligado = None
         game.obligado_used = set()
+        game.fast_forward = False
         active = game.active_players()
         game.current_player_idx = random.randint(0, len(active) - 1) if active else 0
         game.round_first_player = game.current_player_id()
@@ -1642,6 +1662,28 @@ class GameManager:
         obligador = loser_id if obligado.should_trigger(game, loser_id) else None
         await self._new_round(room_id, game, loser_id, obligador)
 
+    @staticmethod
+    def _reveal_seconds(game: Game) -> int:
+        return min(_FAST_REVEAL_SECONDS, REVEAL_SECONDS) if game.is_fast() else REVEAL_SECONDS
+
+    @staticmethod
+    def _pace(game: Game, delay: float) -> float:
+        """Demora de un bot, recortada si la partida está acelerada."""
+        return delay * _FAST_DELAY_FACTOR if game.is_fast() else delay
+
+    async def _h_fast_forward(self, room_id, player_id, game, msg):
+        """Un eliminado pide terminar rápido una partida en la que ya solo quedan bots."""
+        player = game.players.get(player_id)
+        if not player or game.phase not in {"playing", "reveal"} or game.fast_forward:
+            return
+        if not game.only_bots_left():
+            return await self._send(room_id, player_id, {
+                "type": "error", "message": "Todavía queda gente jugando"})
+        game.fast_forward = True
+        await self._broadcast(room_id, {"type": "fast_forward", "player_id": player_id})
+        if game.phase == "playing":
+            await self._announce_turn(room_id, game)
+
     async def _new_round(self, room_id: str, game: Game, first_player_id: str,
                          obligador: str | None = None):
         game.phase = "reveal"
@@ -1649,7 +1691,7 @@ class GameManager:
         game.next_obligador = obligador or ""
         finished_round = game.round_number
         self._cancel_turn_timeout(room_id)
-        await asyncio.sleep(REVEAL_SECONDS)
+        await asyncio.sleep(self._reveal_seconds(game))
 
         # Durante la espera la partida pudo terminar (abandono) o la sala limpiarse.
         if (self.games.get(room_id) is not game or game.phase != "reveal"
@@ -1711,7 +1753,7 @@ class GameManager:
             await self._finish_obligado_choice(room_id, game, obligado.default_mode(game), False)
             return
         if player.is_bot:
-            delay = random.uniform(1.0, 2.5)
+            delay = self._pace(game, random.uniform(1.0, 2.5))
         elif game.rules.turn_timeout_seconds > 0:
             delay = game.rules.turn_timeout_seconds
         else:
@@ -1813,7 +1855,7 @@ class GameManager:
             "type": "game_over",
             "result_mode": outcome.kind,
             "rules": game.rules.to_dict(),
-            "reveal_seconds": REVEAL_SECONDS,
+            "reveal_seconds": self._reveal_seconds(game),
             "standings": standings,
             "player_stats": player_stats,
             "highlights": build_highlights(game),
@@ -1828,7 +1870,9 @@ class GameManager:
         # Persist to DB (non-blocking: errors are logged, never crash the game)
         asyncio.create_task(
             self._persist_game_result(room_id, game, outcome, standings,
-                                      bot_engine.finish_match(game))
+                                      bot_engine.finish_match(game),
+                                      build_records(game, payload.get("winner_id"),
+                                                    len(standings) - 1))
         )
 
         for player in game.players.values():
@@ -1850,7 +1894,8 @@ class GameManager:
         await self._delete_room_state(room_id)
 
     async def _persist_game_result(
-        self, room_id: str, game: Game, outcome, standings: list[dict], learned: dict
+        self, room_id: str, game: Game, outcome, standings: list[dict], learned: dict,
+        records: dict | None = None,
     ) -> None:
         """Save session, participants, and update player stats in PostgreSQL."""
         try:
@@ -1961,8 +2006,43 @@ class GameManager:
             log.exception("[db] failed to persist game result: %s", exc)
             return
 
+        beaten = await self._persist_records(pool, records or {})
+        for pid, player in list(game.players.items()):
+            if player.anon_id in beaten:
+                await self._send(room_id, pid, {"type": "new_records",
+                                                "records": beaten[player.anon_id]})
+
         # Persist bid/paso stats for all human players from Expert memory
         asyncio.create_task(self._persist_bid_stats(room_id, game, learned))
+
+    @staticmethod
+    async def _persist_records(pool, records: dict) -> dict[str, list[dict]]:
+        """Actualiza los récords personales y devuelve los que se superaron, por anon_id.
+
+        Si falla, el resto de la partida ya quedó guardado. El primero de cada tipo no
+        cuenta como superado: en la primera partida lo serían todos."""
+        beaten: dict[str, list[dict]] = {}
+        try:
+            async with pool.acquire() as conn:
+                for anon_id, new in records.items():
+                    async with conn.transaction():
+                        saved = await conn.fetchval(
+                            "SELECT records FROM players WHERE anon_id = $1 FOR UPDATE", anon_id)
+                        if saved is None:
+                            continue
+                        old = json.loads(saved)
+                        merged = merge_records(old, new, date.today().isoformat())
+                        if merged != old:
+                            await conn.execute(
+                                "UPDATE players SET records = $2::jsonb WHERE anon_id = $1",
+                                anon_id, json.dumps(merged))
+                    better = [{"kind": k, "detail": r["detail"]} for k, r in merged.items()
+                              if k in old and r != old[k]]
+                    if better:
+                        beaten[anon_id] = better
+        except Exception as exc:
+            log.warning("[db] failed to persist records: %s", exc)
+        return beaten
 
     async def _persist_bid_stats(self, room_id: str, game: Game, learned: dict) -> None:
         """
@@ -2089,9 +2169,14 @@ class GameManager:
     def _rules_engine(self, game: Game) -> RuleEngine:
         return RuleEngine.from_config(game.rules)
 
-    @staticmethod
-    def _turn_payload(game: Game) -> dict:
+    def _turn_payload(self, game: Game, resend: bool = False) -> dict:
+        """`resend`: el turno ya corría, así que se informa el tiempo que le queda."""
         current = game.current_player_id()
+        timeout = game.rules.turn_timeout_seconds
+        started = self.turn_started_at.get(game.room_id)
+        remaining = timeout
+        if resend and timeout > 0 and started is not None:
+            remaining = max(1, round(timeout - (time.monotonic() - started)))
         return {
             "type": "turn",
             "player_id": current,
@@ -2101,7 +2186,7 @@ class GameManager:
             "direction": game.direction,
             "round_first_player": game.round_first_player,
             "has_first_action": game.current_bid is not None or game.last_paso is not None,
-            "turn_timeout_seconds": game.rules.turn_timeout_seconds,
+            "turn_timeout_seconds": remaining,
             "obligado": game.obligado.to_dict() if game.obligado else None,
         }
 
@@ -2119,7 +2204,7 @@ class GameManager:
             "round_number": game.round_number,
             "total_dice": game.total_dice(),
             "host_id": self._host_id(game.room_id, game),
-            "turn": self._turn_payload(game) if game.phase in {"playing", "reveal"} else None,
+            "turn": self._turn_payload(game, resend=True) if game.phase in {"playing", "reveal"} else None,
             "spectator_count": len(game.spectators),
             "challenge_guard_ms": CHALLENGE_GUARD_MS,
             "challenge_consecutive_ms": CHALLENGE_CONSECUTIVE_MS,
@@ -2350,7 +2435,11 @@ class GameManager:
                     return
                 if current_game.current_player_id() != current:
                     return
+                # Soltar la referencia para que anunciar el turno siguiente no cancele esta tarea
+                if self.turn_timeout_tasks.get(room_id) is asyncio.current_task():
+                    self.turn_timeout_tasks.pop(room_id, None)
                 await self._run_timeout_action(room_id, current_game, current)
+                await self._persist_room_state(room_id)
             except asyncio.CancelledError:
                 return
 
@@ -2386,6 +2475,7 @@ class GameManager:
                 "passer_name": player.name,
             })
             bot_engine.notify_paso(game, player_id)
+            game.pasos_count[player_id] = game.pasos_count.get(player_id, 0) + 1
             await self._announce_turn(room_id, game)
             return
 
@@ -2488,7 +2578,7 @@ class GameManager:
         base_delay = self._BOT_THINK_DELAY.get(difficulty, 1.2)
         if humans_active:
             base_delay += self._BOT_HUMAN_DELAY_EXTRA.get(difficulty, 1.0)
-        delay = base_delay + random.uniform(0, 1.5 if humans_active else 0.8)
+        delay = self._pace(game, base_delay + random.uniform(0, 1.5 if humans_active else 0.8))
 
         async def _runner():
             try:
@@ -2587,6 +2677,7 @@ class GameManager:
             self._BOT_GAVILAN_LIVE_JITTER,
             self._BOT_GAVILAN_LIVE_BASE,
         )
+        delay = self._pace(game, delay)
 
         async def _runner():
             try:
@@ -2658,6 +2749,7 @@ class GameManager:
             self._BOT_GHOST_JITTER,
             self._BOT_GHOST_BASE,
         )
+        delay = self._pace(game, delay)
 
         async def _runner():
             try:

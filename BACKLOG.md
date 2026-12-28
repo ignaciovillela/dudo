@@ -31,6 +31,8 @@ Al implementar una mejora, eliminarla de este backlog y registrarla en `CHANGELO
 
 Referencia completa en `CHANGELOG.md`.
 
+- #35: récords personales entre partidas.
+- #27: ronda de obligado (nadie ve / póker indio).
 - #23, #30, #31, #32, #34: momentos de la partida (mentira, dudo, calzo y regreso fantasma) en el fin de partida.
 - #33: títulos de fin de partida.
 - #29: dados iniciales configurables (3 a 6).
@@ -76,14 +78,7 @@ _Sin pendientes._
 
 ## 🟡 Prioridad media
 
-### 35. Estadísticas absurdas acumuladas (perfil del jugador)
-**Por qué:** permite persistencia de récords raros entre partidas, aumentando engagement a largo plazo.
-- Alcance técnico: backend.
-- Archivos principales: sistema de perfil/estadísticas persistentes.
-- Dificultad estimada: `Alta`.
-- Riesgo de implementación: `Medio`.
-- Nota: `game/highlights.py` ya calcula mentira, dudo, calzo y regreso de cada partida; falta guardarlos por jugador.
-- Criterio de término: el perfil del jugador almacena récords históricos como mayor mentira sobrevivida, mejor Dudo heroico, mejor Calzo legendario, mayor tiempo muerto antes de revivir, etc.
+_Sin pendientes._
 
 ---
 
@@ -97,14 +92,6 @@ _Sin pendientes._
 - Riesgo de implementación: `Bajo`.
 - Criterio de término: el botón "Dudo!" requiere doble click o una confirmación rápida (ej. mantener presionado 0.5s o un segundo click en un overlay mini); configurable por el jugador desde el lobby.
 
-### 27. Variante: ronda Obligo (o Palifico) (1 dado, sin comodines)
-**Por qué:** cuando un jugador llega a exactamente 1 dado por primera vez, en la variante clásica los Ases dejan de ser comodines esa ronda. Es una regla ampliamente conocida que cambia la estrategia en momentos críticos.
-- Alcance técnico: backend + frontend.
-- Archivos principales: `game/models.py` (`count_dice`), `game/rules/`, `static/app.js`, `static/index.html`.
-- Dificultad estimada: `Media`.
-- Riesgo de implementación: `Medio`.
-- Criterio de término: existe una opción `Obligo` (o `palifico`) en `RuleConfig`; cuando está activo y un jugador tiene exactamente 1 dado (solo la primera vez de cada jugador), el backend usa un conteo sin comodines, la pinta (cara del dado) no se puede cambiar salvo por otro jugador con un dado; el frontend indica visualmente que la ronda es Obligada.
-
 ---
 
 ## Resumen
@@ -112,4 +99,3 @@ _Sin pendientes._
 | # | Mejora | Archivos afectados | Dificultad | Riesgo | Impacto |
 |---|--------|--------------------|------------|--------|---------|
 | 26 | Confirmación en acción "Dudo" | `app.js`, `index.html`, `style.css` | Baja | Bajo | Bajo |
-| 27 | Variante: ronda Palifico | `models.py`, `rules/`, `app.js`, `index.html` | Media | Medio | Bajo |

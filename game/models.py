@@ -183,7 +183,7 @@ MATCH_STAT_FIELDS = (
     "pasos_count", "dudos_count", "dudos_won", "calzos_count", "calzos_hit",
     "gavilanes_won", "gavilanes_lost", "ghost_revivals", "calzo_gains",
     "dice_lost", "dice_taken", "hardest_dudo",
-    "highlights", "lies_survived", "bid_time_sum", "bid_time_count",
+    "highlights", "lies_survived", "bid_time_sum", "bid_time_count", "personal_bests",
 )
 
 
@@ -231,6 +231,9 @@ class Game:
     lies_survived: dict = field(default_factory=dict)     # pid → apuestas falsas que nadie dudó
     bid_time_sum: dict = field(default_factory=dict)      # pid → segundos usados apostando
     bid_time_count: dict = field(default_factory=dict)    # pid → apuestas cronometradas
+    personal_bests: dict = field(default_factory=dict)    # pid → {tipo: mejor momento propio}
+
+    fast_forward: bool = False   # un eliminado pidió acelerar lo que queda entre bots
 
     next_first_player: str = ""  # quién abre la ronda siguiente (vigente durante el reveal)
     next_obligador: str = ""     # quién obliga en la ronda siguiente, si corresponde
@@ -346,11 +349,10 @@ class Game:
         self.current_player_idx = (idx + self.direction) % len(active)
 
     def roll_all_dice(self):
+        # También los desconectados: si vuelven a mitad de ronda no pueden traer los dados
+        # de una ronda anterior (que además podían ser más de los que les quedan).
         for player in self.players.values():
-            if player.connected and player.dice_count > 0:
-                player.dice = [random.randint(1, 6) for _ in range(player.dice_count)]
-            elif player.dice_count == 0:
-                player.dice = []
+            player.dice = [random.randint(1, 6) for _ in range(max(0, player.dice_count))]
 
     def count_dice(self, face: int) -> int:
         """Count dice matching face. Ones are wild for faces 2-6, salvo en el obligado."""
@@ -414,6 +416,15 @@ class Game:
         if sorted(counts.values()) == [2, 3]:
             return True
         return False
+
+    def only_bots_left(self) -> bool:
+        """True si la partida sigue, pero ya no queda ninguna persona con dados en la mesa."""
+        active = self.active_players()
+        return len(active) >= 2 and all(self.players[pid].is_bot for pid in active)
+
+    def is_fast(self) -> bool:
+        """Acelerada, mientras no vuelva a jugar una persona (revivió o se reconectó)."""
+        return self.fast_forward and all(self.players[pid].is_bot for pid in self.active_players())
 
     def total_dice(self) -> int:
         return sum(p.dice_count for p in self.players.values() if p.connected)
