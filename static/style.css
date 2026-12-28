@@ -5154,3 +5154,9 @@ button.direction-indicator { padding: 0; font: inherit; font-size: 1.2rem; }
   .go-standings th, .go-standings td { padding-inline: 3px; }
   .go-th-name { white-space: normal; font-size: 0.62rem; }
 }
+@media (max-width: 350px) {
+  .go-standings { font-size: 0.8rem; }
+  .go-standings th, .go-standings td { padding-inline: 2px; }
+  .go-standings td.go-player { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .go-th-name { font-size: 0.56rem; }
+}
