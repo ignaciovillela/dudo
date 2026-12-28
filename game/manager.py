@@ -44,7 +44,11 @@ _FAST_DELAY_FACTOR = 0.12
 
 # Mensajes con frecuencia limitada (RATE_LIMIT_MS). Los de lobby (ready, start, reglas…)
 # quedan fuera: el cliente envía varios seguidos, por ejemplo al aceptar la revancha.
-_CHAT_MESSAGES = frozenset({"emoji", "quick_chat", "audio_clip", "rename", "dice_set"})
+_CHAT_MESSAGES = frozenset({"emoji", "gesture", "quick_chat", "audio_clip", "rename", "dice_set"})
+# Gestos sobre la mesa: no cambian la partida. Los de `_AIMED_GESTURES` van dirigidos a alguien.
+_GESTURES = frozenset({"knock", "rattle", "stare", "scare"})
+_AIMED_GESTURES = frozenset({"stare", "scare"})
+_GESTURE_COOLDOWN = 2.5  # segundos entre gestos de una misma persona
 _PLAY_MESSAGES = frozenset({"bid", "paso", "dudo", "calzo", "direction"})
 
 # ---------------------------------------------------------------------------
@@ -93,6 +97,7 @@ class GameManager:
         self.connections: dict[str, dict[str, WebSocket]] = {}
         self.hosts: dict[str, str] = {}
         self.last_message_at: dict[str, float] = {}
+        self.gesture_tasks: set[asyncio.Task] = set()
         self.turn_timeout_tasks: dict[str, asyncio.Task] = {}
         self.disconnect_resolution_tasks: dict[tuple[str, str], asyncio.Task] = {}
         self.room_cleanup_tasks: dict[str, asyncio.Task] = {}
@@ -496,6 +501,7 @@ class GameManager:
             "calzo":     self._h_calzo,
             "obligado_mode": self._h_obligado_mode,
             "emoji":     self._h_emoji,
+            "gesture":   self._h_gesture,
             "quick_chat": self._h_quick_chat,
             "audio_clip": self._h_audio_clip,
             "fast_forward": self._h_fast_forward,
@@ -1533,6 +1539,60 @@ class GameManager:
             "emoji": emoji,
         })
 
+    async def _h_gesture(self, room_id, player_id, game, msg):
+        """Gesto sobre la mesa (golpearla, agitar el cacho, mirar fijo o asustar siendo fantasma)."""
+        kind = msg.get("kind")
+        sender = game.players.get(player_id)
+        if not isinstance(kind, str) or kind not in _GESTURES or not sender:
+            return
+        if not game.rules.allow_throwable_emojis or game.phase not in ("playing", "reveal"):
+            return
+        alive = sender.dice_count > 0
+        if (kind == "rattle" and not alive) or (kind == "scare" and alive):
+            return
+        target_id = None
+        if kind in _AIMED_GESTURES:
+            target_id = msg.get("target_id")
+            if not isinstance(target_id, str) or target_id not in game.players or target_id == player_id:
+                return
+        now = time.monotonic()
+        key = f"{player_id}:gesture"
+        if now - self.last_message_at.get(key, float("-inf")) < _GESTURE_COOLDOWN:
+            return
+        self.last_message_at[key] = now
+        await self._broadcast(room_id, {
+            "type": "gesture",
+            "kind": kind,
+            "from_id": player_id,
+            "from_name": sender.name,
+            "target_id": target_id,
+        })
+
+    def _maybe_bot_gesture(self, room_id: str, game: Game):
+        """De vez en cuando un bot hace un gesto. Es al azar: no puede delatar sus dados
+        ni si su fantasma está por actuar."""
+        if not game.rules.bot_chat_enabled or not game.rules.allow_throwable_emojis or game.is_fast():
+            return
+        bots = [p for p in game.players.values() if p.is_bot]
+        if not bots or random.random() > 0.09:
+            return
+        bot = random.choice(bots)
+        others = [p.id for p in game.players.values() if p.id != bot.id and p.dice_count > 0]
+        if not others:
+            return
+        kind = "scare" if bot.dice_count <= 0 else random.choice(["stare", "stare", "rattle", "knock"])
+        msg = {"kind": kind, "target_id": random.choice(others)}
+
+        async def _runner():
+            await asyncio.sleep(random.uniform(0.6, 2.0))
+            current = self.games.get(room_id)
+            if current is game and room_id not in self.paused_rooms:
+                await self._h_gesture(room_id, bot.id, game, msg)
+
+        task = asyncio.create_task(_runner())
+        self.gesture_tasks.add(task)
+        task.add_done_callback(self.gesture_tasks.discard)
+
     ALLOWED_QUICK_PHRASES = {entry["text"] for entry in _QUICK_PHRASES_DATA}
 
     async def _h_quick_chat(self, room_id, player_id, game, msg):
@@ -2364,6 +2424,7 @@ class GameManager:
             self._schedule_gavilan_bots(room_id, game)
         # Gavilán fantasma: bots eliminados que pueden actuar
         self._schedule_ghost_bots(room_id, game)
+        self._maybe_bot_gesture(room_id, game)
 
     def _cancel_turn_timeout(self, room_id: str):
         task = self.turn_timeout_tasks.pop(room_id, None)

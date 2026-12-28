@@ -1411,6 +1411,27 @@ const SFX = {
   tick() {
     playTone(1450, 0.03, { type: 'square', volume: 0.025 });
   },
+  // Fantasma: un «uuuh» que sube y baja.
+  boo(pan = 0) {
+    playSweep(260, 620, 0.32, { type: 'sine', volume: 0.06, pan });
+    playSweep(620, 180, 0.6, { type: 'sine', delay: 0.3, volume: 0.055, pan });
+    playSweep(265, 640, 0.32, { type: 'triangle', volume: 0.02, pan });
+  },
+  rise(pan = 0) {
+    playSweep(140, 560, 0.7, { type: 'sine', volume: 0.05, pan });
+    playSweep(280, 1120, 0.7, { type: 'sine', delay: 0.12, volume: 0.025, pan });
+  },
+  knock(pan = 0) {
+    playSweep(150, 46, 0.16, { type: 'sine', volume: 0.16, pan });
+    playNoiseBurst(0.07, { freq: 260, q: 0.8, volume: 0.09, pan });
+  },
+  rattle(pan = 0) {
+    for (let i = 0; i < 7; i++) playNoiseBurst(0.045, { freq: 1500 + (i % 3) * 420, q: 2.2, delay: i * 0.1, volume: 0.05, pan });
+  },
+  stare(pan = 0) {
+    playTone(330, 0.12, { type: 'triangle', volume: 0.045, pan });
+    playTone(311, 0.3, { type: 'triangle', delay: 0.16, volume: 0.04, pan });
+  },
   emojiHit(pan = 0) {
     // Sonido al recibir un emoji: "pop" suave con dos tonos cortos
     playTone(800, 0.04, { type: 'sine', volume: 0.04, pan });
@@ -2016,6 +2037,7 @@ function handleMsg(msg) {
     kicked:             onKicked,
     error:              onError,
     emoji_thrown:       onEmojiThrown,
+    gesture:            onGesture,
     quick_chat:         onQuickChat,
     audio_clip:         onAudioClip,
     audio_clips_updated:onAudioClipsUpdated,
@@ -2039,7 +2061,8 @@ function onGhostFailed(msg) {
   S.ghostCooldown = msg.ghost_cooldown;
   S.ghostFailures = msg.ghost_failures;
   updateEliminatedGhostUI();
-  updateMyAreaGhostBadge();
+  window.Table3D?.ghostFail();
+  syncTable3D();
   showToast('👻 Gavilán fantasma falló — nadie se dio cuenta', true);
 }
 
@@ -2729,6 +2752,11 @@ function onReveal(msg) {
       S.streaks[cid] = 0;
     }
     renderStreakBadges();
+  }
+  // El fantasma que acertó vuela sobre su víctima antes de volver a tener dados.
+  if (msg.ghost_revival) {
+    const victim = msg.loser_id && msg.loser_id !== msg.challenger_id ? msg.loser_id : msg.bid?.player_id || msg.passer_id;
+    if (victim) showScare(msg.challenger_id, victim);
   }
   // Guardar dados revelados para mostrarlos en la mesa
   S.revealDice    = msg.all_dice || {};
@@ -4047,15 +4075,93 @@ async function uploadAudioSlot(slot, { nameInp, emojiInp, colorInp, fileInp, upl
 
 
 
+// ══════════════════════════════  GESTOS Y FANTASMAS  ══════════════════════════
+// Quien no está en la mesa es undefined y yo soy null: así los nombra la mesa 3D.
+const seatOf = (pid) => (pid === S.playerId && !S.isSpectator ? null : pid);
+const tableAvoid = () => [...document.querySelectorAll('.game-table .player-card, .bid-area, .my-label')].map((el) => el.getBoundingClientRect());
+const GESTURE_COOLDOWN_MS = 2600;
+let _gestureAt = -Infinity;
+
+function sendGesture(kind, targetId = null) {
+  if (S.isSpectator || performance.now() - _gestureAt < GESTURE_COOLDOWN_MS) return;
+  _gestureAt = performance.now();
+  send({ type: 'gesture', kind, target_id: targetId });
+}
+
+const cardOf = (pid) => (pid === S.playerId && !S.isSpectator
+  ? document.getElementById('self-card') : document.querySelector(`.player-card[data-pid="${pid}"]`));
+
+// Sin 3D: la tarjeta (o la mesa) se mueve un momento.
+function nudge(el, className) {
+  if (!el) return;
+  el.classList.remove(className);
+  void el.offsetWidth;
+  el.classList.add(className);
+  el.addEventListener('animationend', () => el.classList.remove(className), { once: true });
+}
+
+function showScare(fromId, targetId) {
+  const onHit = () => {
+    playSfxFor('boo', fromId);
+    triggerHitEffect(targetId);
+    if (targetId === S.playerId && 'vibrate' in navigator) navigator.vibrate([60, 40, 90]);
+  };
+  if (window.Table3D?.ghostScare(seatOf(fromId), seatOf(targetId), { onHit })) return;
+  animateEmojiThrow(fromId, targetId, '👻', onHit);
+}
+
+function onGesture(msg) {
+  const { kind, from_id: from, target_id: target } = msg;
+  if (S.phase !== 'playing' && S.phase !== 'reveal') return;
+  const avoid = tableAvoid();
+  if (kind === 'scare') {
+    showScare(from, target);
+  } else if (kind === 'stare') {
+    const onHit = () => playSfxFor('stare', from);
+    if (!window.Table3D?.stare(seatOf(from), seatOf(target), { avoid, onHit })) animateEmojiThrow(from, target, '👀', onHit);
+    if (target === S.playerId && !S.isSpectator) log(`👀 ${msg.from_name} te mira fijo`, 'chat');
+  } else if (kind === 'knock') {
+    const onHit = () => playSfxFor('knock', from);
+    if (!window.Table3D?.knock(seatOf(from), { avoid, onHit })) {
+      onHit();
+      nudge(document.querySelector('.table-center'), 'table-knock');
+      document.querySelectorAll('#other-players .player-card, #self-card .dice-container').forEach((el) => nudge(el, 'table-knock'));
+    }
+  } else if (kind === 'rattle') {
+    playSfxFor('rattle', from);
+    if (!window.Table3D?.rattle(seatOf(from))) {
+      const card = cardOf(from);
+      nudge(card?.querySelector('.player-card-dice, .dice-container') || card, 'cup-rattle');
+    }
+  }
+}
+
+// Cómo está el fantasma de alguien: ver _ghostParts en table3d.js.
+function ghostStateOf(pid) {
+  const p = S.players[pid];
+  if (!p || p.dice_count > 0) return null;
+  if (!S.rules?.allow_ghost_gavilan || !S.rules?.allow_gavilan) return 'idle';
+  const wait = pid === S.playerId ? S.ghostCooldown : p.ghost_cooldown;
+  return !wait && S.totalDice > Math.floor(S.initialTotalDice * 0.2) ? 'awake' : 'asleep';
+}
+
+// El fantasma de las tarjetas 2D.
+function makeGhostChip(state) {
+  const el = document.createElement('span');
+  el.className = `ghost-chip ghost-chip--${state}`;
+  el.textContent = '👻';
+  el.setAttribute('role', 'img');
+  el.setAttribute('aria-label', { awake: 'Fantasma: puede volver', asleep: 'Fantasma dormido', idle: 'Fantasma' }[state]);
+  return el;
+}
+
 function onEmojiThrown(msg) {
   // El sonido va con el golpe, no con el lanzamiento.
   const onHit = () => {
     triggerHitEffect(msg.target_id);
     if (msg.target_id === S.playerId) playSfxFor('emojiHit', msg.from_id);
   };
-  const seat = (pid) => (pid === S.playerId && !S.isSpectator ? null : pid);
-  const avoid = [...document.querySelectorAll('.game-table .player-card, .bid-area, .my-label')].map((el) => el.getBoundingClientRect());
-  if (window.Table3D?.throwEmoji(seat(msg.from_id), seat(msg.target_id), msg.emoji, { avoid, onHit })) return;
+  if (window.Table3D?.throwEmoji(seatOf(msg.from_id), seatOf(msg.target_id), msg.emoji, { avoid: tableAvoid(), onHit })) return;
   animateEmojiThrow(msg.from_id, msg.target_id, msg.emoji, onHit);
 }
 
@@ -4201,6 +4307,26 @@ function _efBuildPopup() {
     popup.appendChild(audios);
   }
 
+  // Gestos: sobre un rival, los que van dirigidos; sobre mí, los de toda la mesa.
+  const gestures = document.createElement('div');
+  gestures.className = 'ef-gestures';
+  for (const [kind, icon, label] of [['stare', '👀', 'Mirar fijo'], ['scare', '👻', 'Asustar'], ['knock', '✊', 'Golpear la mesa'], ['rattle', '🎲', 'Agitar mi cacho']]) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ef-gesture';
+    btn.dataset.kind = kind;
+    btn.innerHTML = `<span aria-hidden="true">${icon}</span> ${label}`;
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const aimed = kind === 'stare' || kind === 'scare';
+      sendGesture(kind, aimed ? _efPid : null);
+      _efHide();
+    });
+    gestures.appendChild(btn);
+  }
+  row.after(gestures);
+
   // Solo para el anfitrión: aquí y no junto al nombre, donde se tocaba sin querer.
   const kick = document.createElement('button');
   kick.type = 'button';
@@ -4255,6 +4381,10 @@ function _efRefreshPopupLocks() {
   if (phrases)  phrases.style.display  = isSelf ? '' : 'none';
   if (audioSep) audioSep.style.display = isSelf ? '' : 'none';
   if (audios)   audios.style.display   = isSelf ? '' : 'none';
+  const alive = (S.players[S.playerId]?.dice_count ?? 0) > 0;
+  const allowed = { stare: !isSelf, scare: !isSelf && !alive, knock: isSelf, rattle: isSelf && alive };
+  const canGesture = !S.isSpectator && !!S.rules?.allow_throwable_emojis;
+  _efPopup.querySelectorAll('.ef-gesture').forEach((b) => { b.style.display = canGesture && allowed[b.dataset.kind] ? '' : 'none'; });
   const kick = _efPopup.querySelector('.ef-kick');
   if (kick) {
     kick.style.display = S.isHost && !isSelf ? '' : 'none';
@@ -4591,7 +4721,7 @@ function renderRevealResult(msg, odds = '') {
       : mine ? `${challenger} te ${verb}` : `${challenger} ${verb} a ${bidder}`;
   }
   what += iChallenge ? (ok ? ' y acertaste' : ' y fallaste') : (ok ? ' y acertó' : ' y falló');
-  if (msg.is_gavilan) what = `Gavilán: ${iChallenge ? what[0].toLowerCase() + what.slice(1) : what}`;
+  if (msg.is_gavilan && !msg.ghost_revival) what = `Gavilán: ${iChallenge ? what[0].toLowerCase() + what.slice(1) : what}`;
 
   const effects = [];
   if (msg.loser_id) {
@@ -4603,7 +4733,9 @@ function renderRevealResult(msg, odds = '') {
     });
   }
   if (msg.challenger_gained) {
-    effects.push({ text: `${iChallenge ? 'Recuperas' : `${challenger} recupera`} un dado`, tone: iChallenge ? 'win' : '' });
+    const text = msg.ghost_revival ? (iChallenge ? '👻 ¡Vuelves a la vida!' : `👻 ${challenger} vuelve a la vida`)
+      : `${iChallenge ? 'Recuperas' : `${challenger} recupera`} un dado`;
+    effects.push({ text, tone: iChallenge ? 'win' : '' });
   }
   if (!effects.length) effects.push({ text: 'Nadie pierde dados', tone: '' });
 
@@ -5154,27 +5286,21 @@ function renderOtherPlayers() {
 
     headerEl.prepend(avatarEl);
     card.appendChild(headerEl);
+    if (inPlay === 0) {
+      avatarEl.after(makeGhostChip(ghostStateOf(pid)));
+      // Su brillo ya dice si puede volver; aquí solo cuánto le falta.
+      if (p.ghost_cooldown > 0 && S.rules?.allow_ghost_gavilan && S.rules?.allow_gavilan) {
+        const wait = document.createElement('span');
+        wait.className = 'ghost-wait';
+        wait.textContent = `💤 ${p.ghost_cooldown}`;
+        wait.title = `Podrá volver en ${p.ghost_cooldown} ronda${p.ghost_cooldown !== 1 ? 's' : ''}`;
+        headerEl.appendChild(wait);
+      }
+    }
     if (offlineEl) card.appendChild(offlineEl);
     card.appendChild(diceRow);
     // En 3D su última jugada va grabada en el cacho.
     if (S.phase === 'playing' && pid in S.lastMoves) card.appendChild(buildLastMove(S.lastMoves[pid]));
-    const ghostEnabled = !!(S.rules?.allow_ghost_gavilan && S.rules?.allow_gavilan);
-    if (ghostEnabled && p.dice_count <= 0 && p.ghost_cooldown !== undefined) {
-      const ghostBadge = document.createElement('div');
-      ghostBadge.className = 'player-ghost-cooldown';
-      ghostBadge.dataset.ghostFor = pid;
-      if (p.ghost_cooldown > 0) {
-        const diceOk = S.totalDice > Math.floor(S.initialTotalDice * 0.2);
-        if (!diceOk) {
-          ghostBadge.textContent = '👻 Pocos dados para Fantasma';
-        } else {
-          ghostBadge.textContent = `👻 En ${p.ghost_cooldown} ronda${p.ghost_cooldown !== 1 ? 's' : ''}`;
-        }
-      } else {
-        ghostBadge.textContent = '👻 disponible';
-      }
-      container.appendChild(ghostBadge);
-    }
     if (actionBadge) card.appendChild(actionBadge);
     card.appendChild(emojiBar);
     const bubble = bubbles.get(pid);
@@ -5255,6 +5381,8 @@ function renderMyDice(animate = false) {
   const shown = revealed || (S.myDiceHidden ? myDiceCount() : S.myDice);
   const wrap = buildDiceRows(shown, { size: null, matchFace, revealed: inReveal });
   row.appendChild(wrap);
+  const myGhost = !S.isSpectator && !(revealed || S.myDice).length && !S.myDiceHidden && ghostStateOf(S.playerId);
+  if (myGhost) row.appendChild(makeGhostChip(myGhost));
   if (animate && !inReveal) animateRoll(row);
   syncTable3D({ rollMine: animate && !inReveal });
 
@@ -5915,8 +6043,9 @@ function applyEliminatedMode(eliminated) {
   const elimPanel = document.getElementById('eliminated-panel');
   if (bidPanel)  bidPanel.style.display  = eliminated ? 'none' : '';
   if (elimPanel) elimPanel.style.display = eliminated ? 'flex' : 'none';
+  document.getElementById('self-card')?.classList.toggle('is-ghost', !!eliminated);
   if (eliminated) { updateEliminatedGhostUI(); updateFastForward(); }
-  updateMyAreaGhostBadge();
+  document.getElementById('elim-haunt').style.display = S.rules?.allow_throwable_emojis ? '' : 'none';
 }
 
 // Sin personas con dados en la mesa, quien mira puede pedir que los bots terminen rápido.
@@ -5939,28 +6068,6 @@ function onFastForward(msg) {
   S.fastForward = true;
   updateFastForward();
   log(`${S.players[msg.player_id]?.name || 'Un eliminado'} aceleró la partida`, 'system');
-}
-
-function updateMyAreaGhostBadge() {
-  const el = document.getElementById('my-ghost-cooldown');
-  if (!el) return;
-  const ghostEnabled = !!(S.rules?.allow_ghost_gavilan && S.rules?.allow_gavilan);
-  const amEliminated = (S.players[S.playerId]?.dice_count ?? 1) <= 0;
-  if (ghostEnabled && amEliminated && S.ghostCooldown !== undefined) {
-    const diceOk = S.totalDice > Math.floor(S.initialTotalDice * 0.2);
-    if (S.ghostCooldown > 0) {
-      if (!diceOk) {
-        el.textContent = '👻 Pocos dados para Fantasma';
-      } else {
-        el.textContent = `👻 En ${S.ghostCooldown} ronda${S.ghostCooldown !== 1 ? 's' : ''}`;
-      }
-    } else {
-      el.textContent = '👻 Disponible';
-    }
-    el.style.display = '';
-  } else {
-    el.style.display = 'none';
-  }
 }
 
 function updateEliminatedGhostUI() {
@@ -5988,7 +6095,8 @@ function updateEliminatedGhostUI() {
   if (ghostBtns) {
     ghostBtns.style.display = (ghostEnabled && S.ghostCooldown === 0 && diceOk) ? 'flex' : 'none';
   }
-  updateMyAreaGhostBadge();
+  const icon = document.getElementById('elim-ghost');
+  if (icon) icon.className = `elim-icon ghost-chip ghost-chip--${ghostStateOf(S.playerId) || 'idle'}`;
 }
 
 // ══════════════════════════════════  LOBBY ACTIONS  ════════════════════════════
@@ -6660,11 +6768,6 @@ function positionPlayers() {
     card.style.top = `${top}px`;
     // Pegado al borde de arriba, el aviso de su jugada no cabe sobre el nombre.
     card.classList.toggle('seat-top', !!zone && top - labelH / 2 < 22);
-    const ghostBadge = table.querySelector(`[data-ghost-for="${card.dataset.pid}"]`);
-    if (ghostBadge) {
-      ghostBadge.style.left = `${left}px`;
-      ghostBadge.style.top = `${top + card.offsetHeight / 2 + 12}px`;
-    }
   };
 
   const clear = window.innerHeight <= 500 ? 36 : Math.max(50, H * 0.092);
@@ -6806,6 +6909,7 @@ function syncTable3D(opts) {
       lost: Math.max(0, initialDice() - (p.dice_count || 0)),
       zone: card._zone || null,
       move: S.phase === 'playing' ? S.lastMoves[pid] : undefined,
+      ghost: ghostStateOf(pid),
       cardBox: S.obligado ? card.getBoundingClientRect() : null,
       // Reveal: todos los dados. Obligado en póker indio: los ajenos que ves.
       revealed: S.phase === 'reveal' ? (S.revealDice[pid] || null) : (S.obligadoDice[pid] || null),
@@ -6819,6 +6923,7 @@ function syncTable3D(opts) {
     phase: S.phase,
     isSpectator: S.isSpectator,
     mySet: S.players[S.playerId]?.dice_set,
+    myGhost: S.isSpectator ? null : ghostStateOf(S.playerId),
     myDice,
     // Al destapar, mis dados siguen todos a la vista: el que perdí solo está en el conteo.
     myLost: S.isSpectator ? 0 : Math.max(0, initialDice()
@@ -6860,11 +6965,12 @@ function toggleTable3D() {
 }
 
 if (window.Table3D) {
+  window.Table3D.onGhostRise = () => playSfx('rise');
   window.Table3D.onChange = (active) => {
     document.querySelector('.game-table')?.classList.toggle('table-3d', active);
     document.body.classList.toggle('table-3d-on', active);
     updateTable3DButton();
-    if (active) window.Table3D.warmEmojis(THROWABLE_EMOJIS.map(e => e.emoji));
+    if (active) window.Table3D.warmEmojis([...THROWABLE_EMOJIS.map(e => e.emoji), '✊']);
     if (S.phase === 'playing' || S.phase === 'reveal') {
       positionPlayers();
       syncTable3D();

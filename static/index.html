@@ -447,7 +447,6 @@
         <div id="my-dice-container" class="dice-container">
           <div id="my-dice-row" class="dice-row"></div>
         </div>
-        <div id="my-ghost-cooldown" class="player-ghost-cooldown" style="display:none"></div>
         <div id="my-action-badge" class="player-action-badge" style="display:none"></div>
       </div>
 
@@ -507,9 +506,9 @@
 
       <!-- Eliminated panel (shown when local player is out) -->
       <div class="panel panel-eliminated" id="eliminated-panel" style="display:none">
-        <div class="elim-icon">💀</div>
-        <p class="elim-title">Eliminado</p>
-        <p class="elim-sub">Puedes seguir viendo la partida.</p>
+        <div class="elim-icon ghost-chip ghost-chip--idle" id="elim-ghost" aria-hidden="true">👻</div>
+        <p class="elim-title">Ahora eres un fantasma</p>
+        <p class="elim-sub" id="elim-haunt">Toca a un rival para asustarlo.</p>
         <button id="btn-fast-forward" class="btn btn-fast" type="button" onclick="sendFastForward()" style="display:none">
           <i class="fa-solid fa-forward" aria-hidden="true"></i> <span>Terminar rápido</span>
         </button>

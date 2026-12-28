@@ -2572,31 +2572,6 @@ input.input-error {
   white-space: nowrap;
 }
 
-.player-ghost-cooldown {
-  position: absolute;
-  transform: translateX(-50%);
-  white-space: nowrap;
-  font-family: 'Cinzel', serif;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 2px solid rgba(167,139,250,0.6);
-  z-index: 10;
-  pointer-events: none;
-  color: #e0d6ff;
-  background: rgba(88, 28, 135, 0.85);
-  text-shadow: 0 1px 6px rgba(0,0,0,0.6);
-  box-shadow: 0 0 14px rgba(167,139,250,0.5), 0 2px 8px rgba(0,0,0,0.3);
-}
-
-.my-area .player-ghost-cooldown {
-  bottom: -14px;
-  left: 50%;
-}
-
 .ghost-action-btns {
   display: flex;
   flex-direction: column;
@@ -5160,3 +5135,55 @@ button.direction-indicator { padding: 0; font: inherit; font-size: 1.2rem; }
   .go-standings td.go-player { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .go-th-name { font-size: 0.56rem; }
 }
+
+/* ── 0.13.0: fantasmas y gestos ── */
+.ghost-chip { display: inline-block; line-height: 1; transform-origin: 50% 80%; animation: ghostFloat 2.8s ease-in-out infinite; }
+.ghost-chip--awake { filter: drop-shadow(0 0 7px #a78bfa); }
+.ghost-chip--asleep { opacity: 0.6; animation-duration: 5.5s; }
+.player-card .ghost-chip { font-size: 1.05rem; flex: none; }
+.dice-row .ghost-chip { font-size: 2.4rem; }
+.table-3d .player-card .ghost-chip, .table-3d .dice-row .ghost-chip { display: none; }
+@keyframes ghostFloat {
+  0%, 100% { transform: translateY(2px) rotate(-5deg); }
+  50% { transform: translateY(-4px) rotate(5deg); }
+}
+.ef-gestures { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 2px; max-width: 290px; }
+.ef-gesture {
+  display: inline-flex; align-items: center; gap: 5px; flex: 1 0 auto; justify-content: center;
+  min-height: 34px; padding: 4px 10px; border-radius: 8px; cursor: pointer;
+  background: rgba(232,184,109,0.1); border: 1px solid rgba(232,184,109,0.3);
+  color: var(--cream); font: inherit; font-size: 0.8rem;
+}
+.ef-gesture:hover, .ef-gesture:focus-visible { background: rgba(232,184,109,0.24); }
+.ef-gesture[data-kind="scare"] { background: rgba(139,92,246,0.2); border-color: rgba(167,139,250,0.55); }
+.table-knock { animation: tableKnock 0.75s ease-out; }
+@keyframes tableKnock {
+  0%, 48%, 100% { translate: 0 0; }
+  14% { translate: 0 -9px; }
+  28% { translate: 0 2px; }
+  62% { translate: 0 -13px; }
+  80% { translate: 0 2px; }
+}
+.cup-rattle { animation: cupRattle 0.8s linear; }
+@keyframes cupRattle {
+  0%, 100% { rotate: 0deg; }
+  12%, 36%, 60%, 84% { rotate: -7deg; }
+  24%, 48%, 72% { rotate: 7deg; }
+}
+@media (prefers-reduced-motion: reduce) { .ghost-chip, .table-knock, .cup-rattle { animation: none; } }
+/* Cuántas rondas le faltan para poder volver. */
+.ghost-wait { font-size: 0.72rem; color: #c4b5fd; white-space: nowrap; }
+.player-card.eliminated { opacity: 0.7; filter: none; }
+.table-3d .player-card.eliminated { opacity: 0.85; }
+@media (max-width: 768px) and (orientation: portrait) {
+  .panel-eliminated { padding: 14px 12px; gap: 8px; }
+  .table-3d-on #elim-ghost { display: none; }
+  .ghost-action-btns { flex-direction: row; max-width: 340px; }
+  .ghost-action-btns .btn-ghost { flex: 1; padding: 11px 6px; }
+}
+.player-card.eliminated .player-bot-tag { display: none; } /* su lugar es del fantasma */
+@media (max-height: 500px) {
+  .is-ghost .my-lost-dice { display: inline-grid; grid-template-columns: repeat(3, auto); gap: 2px; }
+  .is-ghost .dice-row .ghost-chip { font-size: 1.7rem; }
+}
+@media (max-width: 350px), (max-height: 400px) { .game-table:not(.table-3d) .player-card.eliminated .player-card-avatar { display: none; } }
