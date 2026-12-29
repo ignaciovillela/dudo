@@ -28,6 +28,8 @@ function makeDie(value, opts = {}) {
   const layout = PIPS[value] || PIPS[1];
   const active = new Set(layout.map(([r,c]) => r*3+c));
   const isMatch = opts.matchFace != null && (value === opts.matchFace || value === 1 && opts.matchFace !== 1);
+  if (value === 1) el.classList.add('die-one');
+  if (isMatch) el.classList.add('die-match');
 
   for (let i = 0; i < 9; i++) {
     const pip = document.createElement('div');
@@ -503,99 +505,84 @@ function saveLevelData(data) {
   try { localStorage.setItem(LEVEL_STORAGE_KEY, JSON.stringify(data)); } catch (_) {}
 }
 
-// Cacho y dados de cada persona (los ve toda la mesa) y color del paño (solo lo ve uno).
-// Fuente de verdad de los juegos: /static/dice-sets.json (compartido con el servidor)
+// Estilo de cada persona (looks.js). Su cacho y sus dados los ve toda la mesa; la mesa, solo ella.
+// Juegos listos para partir de uno: /static/dice-sets.json (compartido con el servidor)
 let DICE_SETS = [];
-const _diceSetsReady = fetch('/static/dice-sets.json')
-  .then(r => r.json())
-  .then(data => {
-    DICE_SETS = data;
-    window.Table3D?.setDiceSets(data);
-  })
-  .catch(() => { /* quedan los clásicos */ });
+const _diceSetsReady = Promise.all([
+  Looks.ready,
+  fetch('/static/dice-sets.json').then(r => r.json()).then(data => { DICE_SETS = data; }),
+]).catch(() => { /* queda el estilo clásico */ });
 const FELTS = [
-  { id: 'verde',   name: 'Verde',   level: 1, colors: ['#2e8a52', '#226b40', '#18532f', '#123f24'] },
-  { id: 'azul',    name: 'Azul',    level: 1, colors: ['#2f6f9e', '#22557c', '#183f5f', '#112e47'] },
-  { id: 'grafito', name: 'Grafito', level: 2, colors: ['#5b646b', '#444b51', '#32383d', '#24292d'] },
-  { id: 'morado',  name: 'Morado',  level: 4, colors: ['#6a4a94', '#513774', '#3c2858', '#2b1c41'] },
+  { id: 'verde', name: 'Verde', color: '#226b40' }, { id: 'azul', name: 'Azul', color: '#22557c' },
+  { id: 'grafito', name: 'Grafito', color: '#444b51' }, { id: 'morado', name: 'Morado', color: '#513774' },
+  { id: 'vino', name: 'Vino', color: '#7a2638' }, { id: 'arena', name: 'Arena', color: '#8a6f45' },
 ];
-const DICE_SET_KEY = 'dudo_dice_set';
-const FELT_KEY = 'dudo_felt';
-function readChoice(key, list, fallback) {
-  let id = null;
-  try { id = localStorage.getItem(key); } catch { /* sin almacenamiento */ }
-  const item = list.find(o => o.id === id);
-  return item && item.level <= loadLevelData().level ? id : fallback;
-}
-function writeChoice(key, id) {
-  try { localStorage.setItem(key, id); } catch { /* sin almacenamiento */ }
-}
-function myDiceSet() { return readChoice(DICE_SET_KEY, DICE_SETS, 'clasico'); }
+const LOOK_KEY = 'dudo_look';
 
-// Colores del juego en las variables que usan los dados 2D.
-function applyDiceSet(el, id) {
+function presetLook(id) {
   const set = DICE_SETS.find(s => s.id === id);
-  const vars = set && id !== 'clasico'
-    ? { '--die-a': set.die[0], '--die-b': set.die[1], '--die-pip': set.pip, '--cup-a': set.cup[0], '--cup-b': set.cup[1] } : {};
-  for (const name of ['--die-a', '--die-b', '--die-pip', '--cup-a', '--cup-b']) {
-    if (vars[name]) el.style.setProperty(name, vars[name]); else el.style.removeProperty(name);
-  }
+  if (!set || id === 'clasico') return Looks.normalize({});
+  return Looks.normalize({ die: { color: set.die[1], pip: set.pip }, cup: { color: set.cup[0] } });
 }
 
-function applyFelt() {
-  const felt = FELTS.find(f => f.id === readChoice(FELT_KEY, FELTS, 'verde'));
-  window.Table3D?.setFelt(felt.colors);
+function myLook() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LOOK_KEY));
+    if (saved) return Looks.normalize(saved);
+    // Lo que se había elegido antes de que todo fuera personalizable.
+    const look = presetLook(localStorage.getItem('dudo_dice_set'));
+    const felt = FELTS.find(f => f.id === localStorage.getItem('dudo_felt'));
+    if (felt) look.table.color = felt.color;
+    return look;
+  } catch { return Looks.normalize({}); }
 }
 
-async function openStyleModal() {
-  playSfx('click');
-  await _diceSetsReady;
-  renderStyleModal();
-  document.getElementById('style-modal').style.display = 'flex';
-}
-function closeStyleModal() { document.getElementById('style-modal').style.display = 'none'; }
+// Lo que viaja al servidor: la mesa es solo mía.
+const publicLook = () => { const { die, cup } = myLook(); return { die, cup }; };
 
-function renderStyleModal() {
-  const { level } = loadLevelData();
-  const fill = (id, items, chosen, preview, onPick) => {
-    document.getElementById(id).replaceChildren(...items.map(item => {
-      const btn = document.createElement('button');
-      const locked = item.level > level;
-      btn.type = 'button';
-      btn.className = 'style-option';
-      btn.disabled = locked;
-      btn.setAttribute('aria-pressed', String(item.id === chosen));
-      const name = document.createElement('span');
-      name.textContent = locked ? `${item.name} · nivel ${item.level}` : item.name;
-      btn.append(preview(item), name);
-      btn.onclick = () => { playSfx('click'); onPick(item.id); renderStyleModal(); };
-      return btn;
-    }));
-  };
-  fill('style-sets', DICE_SETS, myDiceSet(), set => {
-    const box = document.createElement('div');
-    box.className = 'style-preview';
-    const cup = document.createElement('i');
-    cup.className = 'style-cup';
-    box.append(cup, makeDie(5, { size: 'sm' }), makeDie(3, { size: 'sm' }));
-    applyDiceSet(box, set.id);
-    return box;
-  }, id => {
-    writeChoice(DICE_SET_KEY, id);
-    if (S.roomId && S.playerId && !S.isSpectator) send({ type: 'dice_set', dice_set: id });
+function saveLook(look) {
+  try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* sin almacenamiento */ }
+  applyTableLook();
+  if (S.roomId && S.playerId && !S.isSpectator) send({ type: 'dice_set', look: publicLook() });
+}
+
+// Estilo de alguien de la sala.
+function lookOf(pid) {
+  const p = S.players[pid];
+  return p?.look ? Looks.normalize(p.look) : presetLook(p?.dice_set);
+}
+
+function applyTableLook() {
+  const { table } = myLook();
+  window.Table3D?.setTable(table);
+  // La mesa 2D: mismos colores y pegatinas.
+  const el = document.querySelector('.game-table');
+  if (!el) return;
+  const custom = table.color !== Looks.DEFAULTS.table.color;
+  Looks.feltColors(table.color).forEach((c, i) => {
+    if (custom) el.style.setProperty(`--table-${i}`, c); else el.style.removeProperty(`--table-${i}`);
   });
-  fill('style-felts', FELTS, readChoice(FELT_KEY, FELTS, 'verde'), felt => {
-    const box = document.createElement('div');
-    box.className = 'style-felt';
-    box.style.background = `radial-gradient(ellipse, ${felt.colors[0]}, ${felt.colors[2]})`;
-    return box;
-  }, id => { writeChoice(FELT_KEY, id); applyFelt(); });
+  let layer = el.querySelector('.table-stickers');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.className = 'table-stickers';
+    layer.setAttribute('aria-hidden', 'true');
+    el.prepend(layer);
+  }
+  layer.replaceChildren(...table.stickers.map(st => {
+    const i = document.createElement('i');
+    i.textContent = st.e;
+    i.style.cssText = `left:${50 + st.x * 38}%;top:${47 + st.y * 36}%;--s:${st.s};--r:${st.r}deg`;
+    return i;
+  }));
 }
 
 function onPlayerDiceSet(msg) {
   const p = S.players[msg.player_id];
   if (!p) return;
   p.dice_set = msg.dice_set;
+  p.look = msg.look;
+  if (S.phase === 'lobby') return renderLobbyPlayers();
   if (S.phase !== 'playing' && S.phase !== 'reveal') return;
   if (msg.player_id === S.playerId) renderMyDice();
   renderOtherPlayers();
@@ -635,8 +622,6 @@ function addXp(amount) {
   const unlockedEmojis = AVATAR_LEVEL_MAP
     .filter(e => e.level > oldLevel && e.level <= newLevel)
     .map(e => e.emoji);
-  for (const s of DICE_SETS) if (s.level > oldLevel && s.level <= newLevel) unlockedEmojis.push(`cacho ${s.name}`);
-  for (const f of FELTS) if (f.level > oldLevel && f.level <= newLevel) unlockedEmojis.push(`paño ${f.name.toLowerCase()}`);
   return { xpGained: amount, oldLevel, newLevel, newXp, unlockedEmojis };
 }
 
@@ -2108,7 +2093,7 @@ function onConnected(msg) {
   const reconnect_id = (session && session.room === S.roomId) ? session.playerId : null;
   const anon_id = getOrCreateAnonId();
   S.anonId = anon_id;
-  send({ type: 'join', name: S.playerName, avatar: S.playerAvatar, dice_set: myDiceSet(), reconnect_id, anon_id });
+  send({ type: 'join', name: S.playerName, avatar: S.playerAvatar, look: publicLook(), reconnect_id, anon_id });
 }
 
 function onJoined(msg) {
@@ -5106,6 +5091,20 @@ function activePlayerCount() {
   return Object.values(S.players).filter(p => p.is_bot || p.connected).length;
 }
 
+// Cacho y As de cada quien, en la lista de la sala.
+function lobbyLook(pid) {
+  const look = lookOf(pid);
+  const el = document.createElement('span');
+  el.className = 'lobby-look';
+  el.setAttribute('aria-hidden', 'true');
+  const cup = document.createElement('i');
+  cup.className = 'style-cup';
+  if (look.cup.stickers[0]) cup.textContent = look.cup.stickers[0].e;
+  el.append(cup, makeDie(1, { size: 'sm' }));
+  Looks.apply(el, look);
+  return el;
+}
+
 function renderLobbyPlayers() {
   const list = document.getElementById('lobby-player-list');
   const hostId = S.hostId || S.playerOrder[0];
@@ -5138,6 +5137,7 @@ function renderLobbyPlayers() {
       if (av) { av.textContent = p.avatar || '🎲'; av.style.background = playerColor(pid); }
       const nameEl = row.querySelector('.player-pname');
       if (nameEl) nameEl.textContent = p.name;
+      row.querySelector('.lobby-look')?.replaceWith(lobbyLook(pid));
       const badge = row.querySelector('.ready-badge');
       if (badge && !p.is_bot) {
         badge.className = 'ready-badge' + (p.connected ? (p.ready ? ' ready' : '') : ' inactive');
@@ -5213,6 +5213,7 @@ function renderLobbyPlayers() {
 
     row.appendChild(av);
     row.appendChild(name);
+    row.appendChild(lobbyLook(pid));
     row.appendChild(badge);
 
     if (pid === S.playerId && S.phase === 'lobby' && !S.isSpectator) {
@@ -5307,7 +5308,8 @@ function renderOtherPlayers() {
       (p.connected ? '' : ' inactive') +
       (p.dice_count <= 0 ? ' eliminated' : '');
     card.dataset.pid = pid;
-    applyDiceSet(card, p.dice_set);
+    const look = lookOf(pid);
+    Looks.apply(card, look);
 
     const avatarEl = document.createElement('div');
     avatarEl.className = 'player-card-avatar';
@@ -5388,6 +5390,10 @@ function renderOtherPlayers() {
 
     // Selector de emoji inline (aparece al hover sobre la card)
     const emojiBar = buildEmojiBar(pid);
+
+    [...diceRow.querySelectorAll('.die-down')].forEach((d, i) => {
+      if (look.cup.stickers[i]) d.dataset.sticker = look.cup.stickers[i].e;
+    });
 
     headerEl.prepend(avatarEl);
     card.appendChild(headerEl);
@@ -5479,7 +5485,7 @@ function onObligadoSet(msg) {
 function renderMyDice(animate = false) {
   const row = document.getElementById('my-dice-row');
   row.innerHTML = '';
-  applyDiceSet(row, S.players[S.playerId]?.dice_set);
+  Looks.apply(row, lookOf(S.playerId));
   const inReveal  = S.phase === 'reveal';
   const matchFace = inReveal ? S.revealBidFace : null;
   const revealed  = inReveal ? S.revealDice[S.playerId] : null;
@@ -6339,7 +6345,7 @@ function becomeSpectator() {
 
 function becomePlayer() {
   playSfx('click');
-  send({ type: 'become_player', avatar: S.playerAvatar, dice_set: myDiceSet() });
+  send({ type: 'become_player', avatar: S.playerAvatar, look: publicLook() });
 }
 
 // Muestra u oculta los controles de cambio de rol según el estado actual
@@ -7013,7 +7019,7 @@ function syncTable3D(opts) {
     seats.push({
       pid,
       diceCount: p.dice_count || 0,
-      set: p.dice_set,
+      look: lookOf(pid),
       lost: Math.max(0, initialDice() - (p.dice_count || 0)),
       zone: card._zone || null,
       move: S.phase === 'playing' ? S.lastMoves[pid] : undefined,
@@ -7030,7 +7036,7 @@ function syncTable3D(opts) {
   window.Table3D.sync({
     phase: S.phase,
     isSpectator: S.isSpectator,
-    mySet: S.players[S.playerId]?.dice_set,
+    myLook: lookOf(S.playerId),
     myGhost: S.isSpectator ? null : ghostStateOf(S.playerId),
     myDice,
     // Al destapar, mis dados siguen todos a la vista: el que perdí solo está en el conteo.
@@ -7155,7 +7161,7 @@ window.closeAudioManagerModal = closeAudioManagerModal;
     S.playerAvatar = isAvatarUnlocked(session.avatar) ? session.avatar : '🎲';
   }
   renderAvatarPicker();
-  applyFelt();
+  applyTableLook();
   renderLevelBadge();
   S.anonId = getOrCreateAnonId();
   renderAudioManagerModal();

@@ -11,6 +11,7 @@ from datetime import date
 from starlette.websockets import WebSocket
 
 from game.config import CHALLENGE_CONSECUTIVE_MS, CHALLENGE_GUARD_MS, DEBUG_MODE, DISCONNECT_GRACE_SECONDS, MAX_BID_QUANTITY, MAX_PLAYERS, RATE_LIMIT_MS, REVEAL_SECONDS
+from game.looks import normalize_look
 from game.models import MATCH_STAT_FIELDS, Bid, Game, ObligadoState, Player, RuleConfig, public_anon_id
 from game import obligado
 from game.rules import RuleEngine
@@ -153,6 +154,7 @@ class GameManager:
                 "name": p.name,
                 "avatar": p.avatar,
                 "dice_set": p.dice_set,
+                "look": p.look,
                 "dice": p.dice,
                 "dice_count": p.dice_count,
                 "connected": p.connected,
@@ -208,6 +210,7 @@ class GameManager:
                 name=pd["name"],
                 avatar=pd["avatar"],
                 dice_set=self._normalize_dice_set(pd.get("dice_set")),
+                look=normalize_look(pd.get("look")),
                 dice=list(pd["dice"]),
                 dice_count=pd["dice_count"],
                 connected=pd["connected"],
@@ -765,7 +768,8 @@ class GameManager:
         name = _clean_name(msg.get("name"), f"Jugador {len(game.players) + 1}")
         avatar = self._normalize_avatar(msg.get("avatar"))
         player = Player(id=player_id, name=name, avatar=avatar, anon_id=anon_id,
-                        dice_set=self._normalize_dice_set(msg.get("dice_set")))
+                        dice_set=self._normalize_dice_set(msg.get("dice_set")),
+                        look=normalize_look(msg.get("look")))
         game.players[player_id] = player
         game.player_order.append(player_id)
         if room_id not in self.hosts or self.hosts[room_id] not in game.players:
@@ -826,8 +830,10 @@ class GameManager:
         if not player:
             return
         player.dice_set = self._normalize_dice_set(msg.get("dice_set"))
+        player.look = normalize_look(msg.get("look"))
         await self._broadcast(room_id, {
             "type": "player_dice_set", "player_id": player_id, "dice_set": player.dice_set,
+            "look": player.look,
         })
         await self._persist_room_state(room_id)
 
@@ -1090,6 +1096,7 @@ class GameManager:
             name=spectator_name,
             avatar=self._normalize_avatar(msg.get("avatar")),
             dice_set=self._normalize_dice_set(msg.get("dice_set")),
+            look=normalize_look(msg.get("look")),
             anon_id=self._anon_for(room_id, player_id, game),
         )
         game.players[player_id] = player

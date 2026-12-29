@@ -23,6 +23,7 @@ class Player:
     name: str
     avatar: str = "🎲"
     dice_set: str = "clasico"  # apariencia de su cacho y sus dados (static/dice-sets.json)
+    look: Optional[dict] = None  # estilo propio de dados y cacho (game/looks.py)
     dice: list = field(default_factory=list)
     dice_count: int = 5
     connected: bool = True
@@ -38,6 +39,7 @@ class Player:
             "name": self.name,
             "avatar": self.avatar,
             "dice_set": self.dice_set,
+            "look": self.look,
             "dice_count": self.dice_count,
             "connected": self.connected,
             "ready": self.ready,

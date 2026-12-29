@@ -2,6 +2,7 @@
 import time
 
 from game.highlights import build_records, merge_records, record_challenge
+from game.looks import normalize_look
 from game.actions import DudoAction
 from game.rules import RuleEngine
 from tests.helpers import bid
@@ -170,7 +171,7 @@ def test_turn_tells_what_each_one_last_did(manager):  # noqa: F811
 def test_dice_set_is_seen_by_the_table_and_survives_a_restart(manager):  # noqa: F811
     game, ws = seat(manager, {"a": [2, 3], "b": [4, 5]}, current="a")
     run(manager.handle_message("test", "a", {"type": "dice_set", "dice_set": "noche"}))
-    assert ws["b"].of_type("player_dice_set") == [{"type": "player_dice_set", "player_id": "a", "dice_set": "noche"}]
+    assert ws["b"].of_type("player_dice_set") == [{"type": "player_dice_set", "player_id": "a", "dice_set": "noche", "look": None}]
     assert game.players["a"].to_public_dict()["dice_set"] == "noche"
     saved = manager._serialize_room_state("test")
     del saved["game"]["players"]["b"]["dice_set"]  # sala guardada por una versión anterior
@@ -184,3 +185,30 @@ def test_unknown_dice_set_falls_back_to_classic(manager):  # noqa: F811
     for bad in ("<script>", None, 5, ["noche"]):
         run(manager.handle_message("test", "a", {"type": "dice_set", "dice_set": bad}))
         assert game.players["a"].dice_set == "clasico"
+
+
+def test_look_keeps_only_known_values():
+    look = normalize_look({
+        "die": {"color": "#D8433B", "pip": "red", "shape": "gema", "one": "joker", "mark": "<b>"},
+        "cup": {"color": None, "pattern": "rayas",
+                "stickers": [{"e": "<img>"}, {"e": "🔥", "x": 9, "y": float("nan")}] + [{"e": "👑"}] * 9},
+        "table": {"color": "#000000"},
+    })
+    assert look["die"] == {"color": "#d8433b", "pip": "#1c2b3a", "shape": "gema", "one": "joker", "mark": "punto"}
+    assert look["cup"]["color"] == "#68391d" and look["cup"]["pattern"] == "rayas"
+    assert [s["e"] for s in look["cup"]["stickers"]] == ["🔥", "👑", "👑", "👑"]
+    assert look["cup"]["stickers"][0] == {"e": "🔥", "x": 1.0, "y": 0.5}
+    assert "table" not in look  # la mesa es solo de quien la armó
+    assert normalize_look(None) is None and normalize_look("x") is None
+    assert normalize_look({"die": 3, "cup": {"stickers": 3}})["cup"]["stickers"] == []
+
+
+def test_look_is_seen_by_the_table_and_survives_a_restart(manager):  # noqa: F811
+    game, ws = seat(manager, {"a": [2, 3], "b": [4, 5]}, current="a")
+    run(manager.handle_message("test", "a", {"type": "dice_set", "look": {"die": {"one": "gato"}}}))
+    sent = ws["b"].of_type("player_dice_set")[-1]["look"]
+    assert sent["die"]["one"] == "gato"
+    assert game.players["a"].to_public_dict()["look"] == sent
+    manager._restore_room_from_state("test", manager._serialize_room_state("test"))
+    restored = manager.games["test"].players
+    assert (restored["a"].look, restored["b"].look) == (sent, None)
