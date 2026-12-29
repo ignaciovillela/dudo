@@ -36,10 +36,15 @@ jobs:
       - name: Tests
         run: python -m pytest
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
       - name: Frontend syntax
         run: |
           for f in static/app.js static/tutorial.js static/table3d.js static/gestures.js; do
-            node -e "new Function(require('fs').readFileSync('$f','utf8'))" || exit 1
+            bun -e "new Function(require('fs').readFileSync('$f','utf8'))" || exit 1
           done
 
   docker:
