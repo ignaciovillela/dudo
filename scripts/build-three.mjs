@@ -1,6 +1,6 @@
 // Genera static/vendor/three-dudo.min.js: un ES module minificado solo con las
 // piezas de Three.js que usa la mesa 3D (static/table3d.js).
-// Uso: npm install && npm run build:three
+// Uso: bun install && bun run build:three
 //
 // Si table3d.js empieza a usar otra clase de Three.js, agrégala a EXPORTS y
 // vuelve a generar el archivo.

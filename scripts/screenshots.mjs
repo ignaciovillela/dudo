@@ -1,5 +1,5 @@
 // Capturas de la mesa 3D en una partida de práctica contra bots.
-// Uso: node scripts/screenshots.mjs [url] [carpeta]
+// Uso: bun scripts/screenshots.mjs [url] [carpeta]
 import { chromium, devices } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 

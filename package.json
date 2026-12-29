@@ -2,9 +2,10 @@
   "name": "dudo-og-tools",
   "private": true,
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "scripts": {
-    "og:cover": "node scripts/generate-og-cover.mjs",
-    "build:three": "node scripts/build-three.mjs"
+    "og:cover": "bun scripts/generate-og-cover.mjs",
+    "build:three": "bun scripts/build-three.mjs"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2"

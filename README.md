@@ -106,9 +106,11 @@ Se generan con `python scripts/seo_pages/build.py` a partir de los fragmentos de
 
 ## Regenerar la imagen de portada (OG)
 
+Las herramientas de JavaScript usan [Bun](https://bun.sh) 1.5 (la app en sí es Python y no lo necesita).
+
 ```bash
-npm install
-npm run og:cover
+bun install
+bun run og:cover
 ```
 
 ## Mesa 3D
@@ -118,8 +120,8 @@ La mesa de la partida se dibuja con Three.js (`static/table3d.js`): paño, cacho
 Para actualizar Three.js o agregar una clase que use `table3d.js` (lista en `scripts/build-three.mjs`):
 
 ```bash
-npm install
-npm run build:three
+bun install
+bun run build:three
 ```
 
 ## Licencia
