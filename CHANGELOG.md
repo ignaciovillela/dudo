@@ -16,6 +16,20 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.15.0] - 2026-12-29
+
+### Added
+- **Personalizar cacho, dados y mesa**, desde el inicio, la sala y la partida (botón «Estilo» en la barra de la partida, en el lugar del «Ver mesa» repetido: la vista se cambia con el botón de la esquina de la mesa).
+  - Dados: cualquier color de dado y de puntos, cuatro formas (clásico, redondo, bolita, gema), el As con joker, calavera, corona, estrella, corazón, rayo o gato, y los puntos como estrellas, corazones, rombos, cuadrados o tréboles.
+  - Cacho: color, estampado (cuero, rayas, lunares, zigzag, cuadros), costura y hasta 4 pegatinas que se arrastran.
+  - Mesa: color del paño y de la madera y hasta 8 pegatinas que se mueven, agrandan y giran.
+  - Los dados y el cacho los ve toda la mesa; el paño y sus pegatinas, solo su dueño. Funciona en 2D y en 3D.
+- En la mesa 3D, tu cacho se agita sobre tus dados al tirarlos.
+- La mesa 3D se ve más suave: dados con bordes redondeados y cachos, borde de la mesa, fantasmas, ojos y emojis con bastante más detalle.
+
+### Changed
+- Todos los colores están disponibles desde el principio: los juegos de dados y los paños ya no se desbloquean por nivel.
+
 ## [0.14.0] - 2026-12-28
 
 ### Added

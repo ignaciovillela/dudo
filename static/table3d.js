@@ -93,7 +93,38 @@
     ctx.closePath();
   }
 
-  const CLASSIC = { die: ['#fffdf8', '#ece6db', '#cfc6b6'], pip: '#1c2b3a', cup: ['#7a4a26', '#4d2b15'] };
+  const CLASSIC = { die: ['#fffdf8', '#ece6db', '#cfc6b6'], pip: '#1c2b3a', mark: 'punto', one: 'punto' };
+  const CLASSIC_CUP = { color: '#68391d', trim: '#e8b86d', pattern: 'cuero', stickers: [] };
+  // El estilo de alguien, con los colores ya derivados. Sin cambios: el clásico de siempre.
+  function dieSet(die) {
+    if (!die || (die.color === Looks.DEFAULTS.die.color && die.pip === Looks.DEFAULTS.die.pip)) {
+      return { ...CLASSIC, mark: die?.mark || 'punto', one: die?.one || 'punto' };
+    }
+    return { die: Looks.dieColors(die), pip: Looks.readablePip(die.color, die.pip), mark: die.mark, one: die.one };
+  }
+  // Un cubo con las esquinas empujadas hacia adentro: redondas, o planas en la «gema».
+  function roundedCube(T, radius, flat = false) {
+    const geo = new T.BoxGeometry(1, 1, 1, 16, 16, 16);
+    const pos = geo.attributes.position, inner = 0.5 - radius;
+    const clamp = (v) => Math.max(-inner, Math.min(inner, v));
+    for (let i = 0; i < pos.count; i++) {
+      const p = [pos.getX(i), pos.getY(i), pos.getZ(i)], core = p.map(clamp);
+      const off = p.map((v, k) => v - core[k]);
+      const len = flat ? off.reduce((a, v) => a + Math.abs(v), 0) : Math.hypot(...off);
+      if (!len) continue;
+      pos.setXYZ(i, ...core.map((v, k) => v + off[k] * radius / len));
+      if (!flat) geo.attributes.normal.setXYZ(i, ...off.map((v) => v / len));
+    }
+    if (flat) geo.computeVertexNormals();
+    return geo;
+  }
+
+  // Perfil suave para torno. Cada tramo conserva su parte de la textura.
+  function smoothProfile(T, points, steps = 6) {
+    const curve = new T.CatmullRomCurve3(points.map(([x, y]) => new T.Vector3(x, y, 0)), false, 'centripetal');
+    return curve.getPoints((points.length - 1) * steps).map((p) => new T.Vector2(Math.max(0, p.x), p.y));
+  }
+
   function paintDieFace(value, match, set = CLASSIC) {
     const S = 128;
     const c = makeCanvas(S, TEX_SCALE);
@@ -119,23 +150,30 @@
       return c;
     }
 
+    const paint = () => {
+      ctx.shadowColor = match ? 'rgba(232,184,109,0.9)' : 'transparent';
+      ctx.shadowBlur = match ? 10 * TEX_SCALE : 0;
+      ctx.fillStyle = match ? '#d99a2b' : set.pip;
+    };
+    paint();
+    // El As puede ser un dibujo grande (joker, calavera…).
+    if (value === 1 && set.one !== 'punto') {
+      Looks.draw(ctx, set.one, S / 2, S / 2, 92);
+      return c;
+    }
     const step = (S - 2 * 30) / 2;
     const r = value === 1 ? 15 : 11;
     for (const [row, col] of PIPS[value]) {
       const x = 30 + col * step;
       const y = 30 + row * step;
-      if (match) {
-        ctx.shadowColor = 'rgba(232,184,109,0.9)';
-        ctx.shadowBlur = 10 * TEX_SCALE;
-        ctx.fillStyle = '#d99a2b';
+      paint();
+      if (set.mark === 'punto') {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        ctx.shadowColor = 'transparent';
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = set.pip;
+        Looks.draw(ctx, set.mark, x, y, r * 3.1);
       }
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
     }
     return c;
   }
@@ -183,23 +221,52 @@
     ctx.drawImage(paintDieFace(move.face, false), 142, 20, 88, 88);
   }
 
-  function paintLeather([light, dark]) {
-    const W = 256, H = 128;
+  // El cacho: color, estampado, costuras y pegatinas. La textura da la vuelta entera.
+  function paintLeather(cup = CLASSIC_CUP) {
+    const W = 256, H = 128, scale = cup.stickers.length ? 4 : TEX_SCALE;
     const c = document.createElement('canvas');
-    c.width = W * TEX_SCALE; c.height = H * TEX_SCALE;
+    c.width = W * scale; c.height = H * scale;
     const ctx = c.getContext('2d');
-    ctx.scale(TEX_SCALE, TEX_SCALE);
+    ctx.scale(scale, scale);
     const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, light);
-    g.addColorStop(1, dark);
+    g.addColorStop(0, Looks.shade(cup.color, 0.12));
+    g.addColorStop(1, Looks.shade(cup.color, -0.3));
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
+
+    // La pared del cacho ocupa la franja del medio de la textura.
+    ctx.fillStyle = ctx.strokeStyle = cup.trim;
+    ctx.globalAlpha = 0.55;
+    if (cup.pattern === 'rayas') {
+      for (let x = 0; x < W; x += 24) ctx.fillRect(x, H * 0.3, 9, H * 0.4);
+    } else if (cup.pattern === 'lunares') {
+      for (let row = 0; row < 4; row++) {
+        for (let x = (row % 2) * 11; x < W; x += 22) {
+          ctx.beginPath();
+          ctx.ellipse(x, H * 0.36 + row * H * 0.09, 5, 4.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (cup.pattern === 'zigzag') {
+      ctx.lineWidth = 4;
+      for (const top of [H * 0.38, H * 0.5, H * 0.62]) {
+        ctx.beginPath();
+        for (let x = 0, i = 0; x <= W; x += 16, i++) ctx.lineTo(x, top + (i % 2) * 8 - 4);
+        ctx.stroke();
+      }
+    } else if (cup.pattern === 'cuadros') {
+      for (let row = 0; row < 4; row++) {
+        for (let col = 0; col < 16; col++) if ((row + col) % 2) ctx.fillRect(col * 16, H * 0.33 + row * 11, 16, 11);
+      }
+    }
+    ctx.globalAlpha = 1;
     for (let i = 0; i < 900; i++) {
       ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.12})`;
       ctx.fillRect(Math.random() * W, Math.random() * H, 1.5, 1.5);
     }
     // Costuras (v de la LatheGeometry va de la boca a la base del cacho).
-    ctx.strokeStyle = 'rgba(232,184,109,0.75)';
+    ctx.strokeStyle = cup.trim;
+    ctx.globalAlpha = 0.75;
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 5]);
     for (const y of [H * 0.14, H * 0.72]) {
@@ -208,6 +275,36 @@
       ctx.lineTo(W, y);
       ctx.stroke();
     }
+    ctx.globalAlpha = 1;
+    // El frente del cacho es el centro de la textura.
+    for (const st of cup.stickers) {
+      ctx.save();
+      ctx.translate(W * (0.5 + (st.x - 0.5) * 0.34), H * (0.37 + st.y * 0.2));
+      ctx.scale(1, 0.82);
+      ctx.drawImage(stickerCanvas(st.e), -14, -14, 28, 28);
+      ctx.restore();
+    }
+    return c;
+  }
+
+  // Un emoji con borde blanco, como recortado de una plancha de pegatinas.
+  const stickerCache = new Map();
+  function stickerCanvas(emoji) {
+    let c = stickerCache.get(emoji);
+    if (c) return c;
+    const S = 128;
+    c = makeCanvas(S);
+    const ctx = c.getContext('2d');
+    const flat = paintEmoji(emoji), size = S * 0.82, at = (S - size) / 2;
+    const white = makeCanvas(S);
+    const w = white.getContext('2d');
+    w.drawImage(flat, at, at, size, size);
+    w.globalCompositeOperation = 'source-in';
+    w.fillStyle = '#fff';
+    w.fillRect(0, 0, S, S);
+    for (let i = 0; i < 16; i++) ctx.drawImage(white, Math.cos(i / 8 * Math.PI) * 6, Math.sin(i / 8 * Math.PI) * 6);
+    ctx.drawImage(flat, at, at, size, size);
+    stickerCache.set(emoji, c);
     return c;
   }
 
@@ -405,7 +502,7 @@
 
     _buildMaterials() {
       const T = this.T;
-      const tex = (canvas) => {
+      const tex = this.texture = (canvas) => {
         const t = new T.CanvasTexture(canvas);
         t.colorSpace = T.SRGBColorSpace;
         t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
@@ -430,10 +527,10 @@
         dieLost: faceMats(false, true),
         dieGhost: null, dieGhostMatch: null, dieLosing: null, dieGained: null, // variantes, abajo
         dieHidden: Array(6).fill(new T.MeshPhongMaterial({ map: tex(paintDieFace(0, false)), shininess: 40, specular: 0x333333 })),
-        felt: new T.MeshLambertMaterial({ map: tex(paintFelt(Table3D.feltColors)) }),
+        felt: new T.MeshLambertMaterial({ map: tex(paintFelt(GREEN_FELT)) }),
         wood: new T.MeshPhongMaterial({ color: 0x3d2413, shininess: 30, specular: 0x221100 }),
         gold: new T.MeshPhongMaterial({ color: 0xe8b86d, shininess: 60, specular: 0x665533 }),
-        leather: new T.MeshLambertMaterial({ map: tex(paintLeather(CLASSIC.cup)), side: T.DoubleSide }),
+        leather: new T.MeshLambertMaterial({ map: tex(paintLeather()), side: T.DoubleSide }),
         blob: new T.MeshBasicMaterial({ map: tex(paintBlob()), transparent: true, depthWrite: false }),
       };
       const variant = (mats, props) => {
@@ -448,40 +545,51 @@
       this.mats.dieGhostMatch = variant(this.mats.dieMatch, { transparent: true, opacity: 0.5 });
       this.mats.dieLosing = variant(this.mats.die, { color: 0xff6a58, emissive: 0x6b0f08 });
       this.mats.dieGained = variant(this.mats.die, { color: 0x86f0a8, emissive: 0x0c4a20 });
-      // Juegos de cada persona: se pintan la primera vez que alguien los usa.
-      const looks = new Map();
-      this.look = (id) => {
-        const set = id && id !== 'clasico' ? Table3D.diceSets.find((s) => s.id === id) : null;
-        if (!set) return this.mats;
-        if (!looks.has(id)) {
+      // Estilo de cada persona: se pinta la primera vez que alguien lo usa.
+      const looks = new Map(), shapes = new Map();
+      this.look = (wanted) => {
+        const key = wanted ? JSON.stringify([wanted.die, wanted.cup]) : '';
+        if (!key) return { ...this.mats, geo: this.geo.die };
+        let look = looks.get(key);
+        if (!look) {
+          const set = dieSet(wanted.die);
           const die = faceMats(false, false, set), dieMatch = faceMats(true, false, set);
-          looks.set(id, {
-            die, dieMatch,
+          look = {
+            die, dieMatch, geo: dieGeometry(wanted.die.shape),
             dieGhost: variant(die, { transparent: true, opacity: 0.38 }),
             dieGhostMatch: variant(dieMatch, { transparent: true, opacity: 0.5 }),
-            leather: new T.MeshLambertMaterial({ map: tex(paintLeather(set.cup)), side: T.DoubleSide }),
-          });
+            leather: new T.MeshLambertMaterial({ map: tex(paintLeather(wanted.cup)), side: T.DoubleSide }),
+          };
+          looks.set(key, look);
         }
-        return looks.get(id);
+        return look;
       };
-      this.setFelt = (colors) => {
-        this.mats.felt.map.dispose();
-        this.mats.felt.map = tex(paintFelt(colors));
+      const dieGeometry = (shape) => {
+        const radius = { redondo: 0.23, bola: 0.36, gema: 0.24 }[shape];
+        if (!radius) return this.geo.die;
+        let geo = shapes.get(shape);
+        if (!geo) shapes.set(shape, geo = roundedCube(T, radius, shape === 'gema'));
+        return geo;
+      };
+      // Mi mesa: paño, borde de madera y pegatinas. La ve solo quien la armó.
+      this.setTable = (table) => {
+        const feltKey = table?.color || '';
+        if (feltKey !== this.feltKey) {
+          this.feltKey = feltKey;
+          this.mats.felt.map.dispose();
+          this.mats.felt.map = tex(paintFelt(!table || table.color === Looks.DEFAULTS.table.color ? GREEN_FELT : Looks.feltColors(table.color)));
+        }
+        this.mats.wood.color.set(table?.wood || Looks.DEFAULTS.table.wood);
+        this._placeStickers(table?.stickers || [], tex);
         this.requestRender();
       };
+      this.setTable(Table3D.table);
       this.geo = {
-        die: new T.BoxGeometry(1, 1, 1),
+        die: roundedCube(T, 0.13),
         blob: new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
         // Cacho boca abajo: radio 1 en la boca, alto ~1.45. Se escala según el dado del rival.
-        cup: new T.LatheGeometry([
-          new T.Vector2(1.0, 0.0),
-          new T.Vector2(1.03, 0.06),
-          new T.Vector2(0.98, 0.14),
-          new T.Vector2(0.9, 0.8),
-          new T.Vector2(0.84, 1.32),
-          new T.Vector2(0.7, 1.42),
-          new T.Vector2(0.0, 1.45),
-        ], 48),
+        cup: new T.LatheGeometry(smoothProfile(T, [[1, 0], [1.03, 0.06], [0.98, 0.14], [0.9, 0.8], [0.84, 1.32], [0.7, 1.42], [0, 1.45]]), 80)
+          .rotateY(Math.PI),
       };
     }
 
@@ -562,7 +670,7 @@
       }
       g.position.set(0, 0, cz);
 
-      const felt = new T.Mesh(new T.CircleGeometry(1, 96).rotateX(-Math.PI / 2), this.mats.felt);
+      const felt = new T.Mesh(new T.CircleGeometry(1, 144).rotateX(-Math.PI / 2), this.mats.felt);
       felt.scale.set(rx, 1, rz);
       g.add(felt);
 
@@ -575,13 +683,41 @@
         return new T.CatmullRomCurve3(pts, true);
       };
       const rim = rx * 0.045;
-      g.add(new T.Mesh(new T.TubeGeometry(ellipse(rx + rim * 0.7, rz + rim * 0.7, rim * 0.35), 160, rim, 10, true), this.mats.wood));
-      g.add(new T.Mesh(new T.TubeGeometry(ellipse(rx - rim * 0.45, rz - rim * 0.45, rim * 0.08), 160, rim * 0.12, 6, true), this.mats.gold));
+      g.add(new T.Mesh(new T.TubeGeometry(ellipse(rx + rim * 0.7, rz + rim * 0.7, rim * 0.35), 220, rim, 24, true), this.mats.wood));
+      g.add(new T.Mesh(new T.TubeGeometry(ellipse(rx - rim * 0.45, rz - rim * 0.45, rim * 0.08), 220, rim * 0.12, 12, true), this.mats.gold));
 
-      const apron = new T.Mesh(new T.CylinderGeometry(1, 0.96, 1, 96, 1, true), this.mats.wood);
+      const apron = new T.Mesh(new T.CylinderGeometry(1, 0.96, 1, 144, 1, true), this.mats.wood);
       apron.scale.set(rx + rim * 1.2, rim * 6, rz + rim * 1.2);
       apron.position.y = -rim * 3;
       g.add(apron);
+      if (this.stickerList) this._placeStickers(this.stickerList);
+    }
+
+    // Pegatinas sobre el paño: debajo de todo, planas y sin estirarse con el óvalo.
+    _placeStickers(list, tex) {
+      const T = this.T;
+      if (!this.stickerGroup) {
+        this.stickerGroup = new T.Group();
+        this.stickerGeo = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+        this.stickerMats = new Map();
+        this.scene.add(this.stickerGroup);
+      }
+      this.stickerList = list;
+      this.stickerGroup.clear();
+      if (!this.layout) return;
+      const { rx, rz, cz, die } = this.layout;
+      for (const st of list) {
+        let mat = this.stickerMats.get(st.e);
+        if (!mat) {
+          mat = new T.MeshLambertMaterial({ map: (tex || this.texture)(stickerCanvas(st.e)), transparent: true, depthWrite: false });
+          this.stickerMats.set(st.e, mat);
+        }
+        const m = new T.Mesh(this.stickerGeo, mat);
+        m.position.set(st.x * rx * 0.8, 0.0015, cz + st.y * rz * 0.8);
+        m.rotation.y = -st.r * Math.PI / 180;
+        m.scale.setScalar(die * 1.7 * st.s);
+        this.stickerGroup.add(m);
+      }
     }
 
     // ── Objetos ──
@@ -618,7 +754,8 @@
     _setDieMatch(die, face) {
       const v = die.userData.value;
       const match = isMatch(v, face, this.acesWild), gone = die.userData.gone;
-      const look = this.look(die.userData.set);
+      const look = this.look(die.userData.look);
+      die.userData.mesh.geometry = look.geo;
       die.userData.mesh.material = !v ? this.mats.dieHidden
         : match ? (gone ? look.dieGhostMatch : look.dieMatch) : (gone ? look.dieGhost : look.die);
     }
@@ -1070,7 +1207,7 @@
         s.group.position.set(zone.x, 0, zone.z);
 
         s.hasCup = hasCup;
-        s.cup.material = this.look(seat.set).leather;
+        s.cup.material = this.look(seat.look).leather;
         s.count = seat.revealed?.length || seat.diceCount;
         s.cupPivot.visible = s.shadow.visible = hasCup;
         // Los perdidos quedan siempre a la vista, al lado del cacho.
@@ -1095,7 +1232,7 @@
         }
         for (const d of s.dice) {
           if (snap.phase !== 'reveal') d.userData.gone = false;
-          d.userData.set = seat.set;
+          d.userData.look = seat.look;
           this._setDieMatch(d, face);
         }
         this._moveDie(s, s);
@@ -1134,7 +1271,7 @@
         this.myDice = mine.map((v) => this._makeDie(v, L.die));
         this.myDice.forEach((d) => this.myGroup.add(d));
         this._placeMyDice();
-        if (opts.rollMine && !instant) this._rollMyDice();
+        if (opts.rollMine && !instant) { this._rollMyDice(); this._pourCup(snap.myLook); }
       } else {
         for (const d of this.myDice) {
           d.userData.size = L.die;
@@ -1143,11 +1280,11 @@
           d.userData.shadow.scale.setScalar(L.die * 1.7);
         }
         this._placeMyDice();
-        if (opts.rollMine && !instant) this._rollMyDice();
+        if (opts.rollMine && !instant) { this._rollMyDice(); this._pourCup(snap.myLook); }
       }
       for (const d of this.myDice) {
         if (snap.phase !== 'reveal') d.userData.gone = false;
-        d.userData.set = snap.mySet;
+        d.userData.look = snap.myLook;
         this._setDieMatch(d, face);
       }
 
@@ -1282,6 +1419,25 @@
       });
     }
 
+    // Al tirar los dados se ve mi cacho: se agita sobre ellos y sale de la mesa.
+    _pourCup(look) {
+      const L = this.layout;
+      if (reduceMotion || !this.myDice.length) return;
+      if (this.myCup) this.scene.remove(this.myCup);
+      const cup = this.myCup = new this.T.Mesh(this.geo.cup, this.look(look).leather);
+      const size = L.die * 1.35;
+      this.scene.add(cup);
+      this._tween(760, 0, (t) => {
+        const shake = Math.max(0, 1 - t / 0.55), away = easeInOutQuad(Math.max(0, (t - 0.5) / 0.5));
+        cup.scale.setScalar(size * Math.max(0.001, 1 - away));
+        cup.position.set(Math.sin(t * 46) * size * 0.45 * shake, size * (1.5 + 2.2 * away) + Math.abs(Math.sin(t * 34)) * size * 0.3 * shake, L.myZ);
+        cup.rotation.set(-0.5 * away, 0, Math.sin(t * 46) * 0.35 * shake);
+      }, () => {
+        this.scene.remove(cup);
+        if (this.myCup === cup) this.myCup = null;
+      });
+    }
+
     _applyCup(s, t) {
       s.liftT = t;
       // Sube y desaparece: dejarlo en la mesa siempre tapaba los dados de alguien.
@@ -1331,8 +1487,8 @@
     _ghostParts() {
       if (this.ghostGeo) return this.ghostGeo;
       const T = this.T;
-      const sheet = new T.LatheGeometry([[0.74, 0], [0.7, 0.18], [0.64, 0.42], [0.6, 0.75], [0.58, 1.05], [0.53, 1.32], [0.42, 1.53],
-        [0.26, 1.67], [0.1, 1.73], [0, 1.74]].map(([x, y]) => new T.Vector2(x, y)), 60);
+      const sheet = new T.LatheGeometry(smoothProfile(T, [[0.74, 0], [0.7, 0.18], [0.64, 0.42], [0.6, 0.75], [0.58, 1.05], [0.53, 1.32],
+        [0.42, 1.53], [0.26, 1.67], [0.1, 1.73], [0, 1.74]], 5), 90);
       const pos = sheet.attributes.position;
       // El ruedo de la sábana: cinco ondas que se pierden hacia arriba.
       for (let i = 0; i < pos.count; i++) {
@@ -1342,10 +1498,10 @@
       }
       sheet.computeVertexNormals();
       sheet.rotateY(Math.PI); // la costura queda atrás
-      const ball = new T.LatheGeometry(Array.from({ length: 13 }, (_, i) => {
-        const a = -Math.PI / 2 + i / 12 * Math.PI;
+      const ball = new T.LatheGeometry(Array.from({ length: 25 }, (_, i) => {
+        const a = -Math.PI / 2 + i / 24 * Math.PI;
         return new T.Vector2(Math.max(0, Math.cos(a)), Math.sin(a));
-      }), 20);
+      }), 36);
       const c = document.createElement('canvas');
       c.width = c.height = 128;
       const ctx = c.getContext('2d');
@@ -1573,7 +1729,7 @@
       const spot = this._landingSpot(from, pid === null ? L.die : seat.dieSize, size * 1.3, avoid);
       const fist = this._emojiMesh('✊');
       const ringMat = new T.MeshBasicMaterial({ color: 0xffd58a, transparent: true, side: T.DoubleSide, depthWrite: false });
-      this.ringGeo ||= new T.LatheGeometry([new T.Vector2(0.94, 0), new T.Vector2(1, 0)], 64);
+      this.ringGeo ||= new T.LatheGeometry([new T.Vector2(0.94, 0), new T.Vector2(1, 0)], 96);
       const waves = [0, 1].map(() => {
         const m = new T.Mesh(this.ringGeo, ringMat);
         m.visible = false;
@@ -1691,8 +1847,8 @@
       const rest = this._above(spot, size * 0.4);
       const start = (source ? source.group.position : new T.Vector3(0, 0, L.cz + L.rz)).clone().setY(L.die * 1.5);
       const { ball, ink, glint } = this._ghostParts();
-      this.lidGeo ||= new T.LatheGeometry(Array.from({ length: 9 }, (_, i) =>
-        new T.Vector2(Math.max(0, Math.cos(i / 16 * Math.PI)), Math.sin(i / 16 * Math.PI))), 24);
+      this.lidGeo ||= new T.LatheGeometry(Array.from({ length: 17 }, (_, i) =>
+        new T.Vector2(Math.max(0, Math.cos(i / 32 * Math.PI)), Math.sin(i / 32 * Math.PI))), 48);
       this.eyeMats ||= {
         white: new T.MeshPhongMaterial({ color: 0xffffff, shininess: 90, specular: 0x555555 }),
         iris: new T.MeshPhongMaterial({ color: 0x2f7fd6, shininess: 60, specular: 0x222222 }),
@@ -1808,7 +1964,7 @@
       const T = this.T;
       if (!this.ring) {
         this.ring = new T.Mesh(
-          new T.LatheGeometry([new T.Vector2(1.2, 0), new T.Vector2(1.38, 0)], 48),
+          new T.LatheGeometry([new T.Vector2(1.2, 0), new T.Vector2(1.38, 0)], 80),
           new T.MeshBasicMaterial({ color: 0xffd58a, side: T.DoubleSide, transparent: true, depthWrite: false }));
         this.scene.add(this.ring);
       }
@@ -2087,12 +2243,12 @@
           model = this._zzzModel();
         } else {
           const canvas = paintEmoji(emoji);
-          const { geo, thick } = this._emojiGeometry(canvas, 48, 0.34);
+          const { geo, thick } = this._emojiGeometry(canvas, 72, 0.34);
           const map = new T.CanvasTexture(canvas);
           map.colorSpace = T.SRGBColorSpace;
           model = {
             geo, thick,
-            bit: this._emojiGeometry(canvas, 14, 0.34).geo,
+            bit: this._emojiGeometry(canvas, 22, 0.34).geo,
             mat: new T.MeshPhongMaterial({ map, alphaTest: 0.5, side: T.DoubleSide, shininess: 55, specular: 0x3a3a3a }),
           };
         }
@@ -2540,18 +2696,12 @@
     rattle(pid) { return this.isActive() && this._scene.rattle(pid); },
     stare(from, to, opts) { return this.isActive() && this._scene.stare(from, to, opts); },
 
-    feltColors: GREEN_FELT,
-    setFelt(colors) {
-      if (colors === this.feltColors) return;
-      this.feltColors = colors;
-      if (this.isActive()) this._scene.setFelt(colors);
+    table: null,
+    setTable(table) {
+      this.table = table;
+      if (this.isActive()) this._scene.setTable(table);
     },
 
-    diceSets: [],
-    setDiceSets(sets) {
-      this.diceSets = sets;
-      if (this.isActive() && this._pending) this._scene.sync(this._pending, { instant: true });
-    },
 
     warmEmojis(list) { if (this.isActive()) this._scene.warmEmojis(list); },
 
