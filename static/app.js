@@ -3091,7 +3091,8 @@ function onGameOver(msg) {
   if (S.winnerId) setTimeout(() => {
     if (S.phase !== 'game_over' || S.winnerId !== msg.winner_id) return;
     syncTable3D();
-    window.Table3D?.celebrate(S.winnerId === S.playerId && !S.isSpectator ? null : S.winnerId);
+    if (window.Table3D?.isActive()) window.Table3D.celebrate(S.winnerId === S.playerId && !S.isSpectator ? null : S.winnerId);
+    else window.Gestures2D?.celebrate(cardOf(S.winnerId));
   }, 2700);
   const titleText = isLoserMode
     ? `═══ ${msg.loser_name} PERDIÓ ═══`
@@ -4166,16 +4167,16 @@ function onGesture(msg) {
     if (kind === 'rps') {
       showRps(msg, nameOf);
     } else if (kind === 'stare') {
-      // Cada par de ojos junto a su dueño, mirando al rival.
       const loser = msg.loser_id;
-      playGesture('stare', ...two, { duel: true, loses: loser === from, ...sound('stare') });
-      playGesture('stare', two[0].slice().reverse(), two[1].slice().reverse(), { duel: true, loses: loser === target });
+      const blinked = loser === S.playerId && !S.isSpectator ? '¡Pestañeaste!' : `¡${nameOf(loser)} pestañeó!`;
+      window.Gestures2D?.stare(cardOf(from), cardOf(target), {
+        duel: true, loses: loser === from ? 'from' : 'to', label: '👀 Duelo de miradas', verdict: blinked, ...sound('stare') });
       setTimeout(() => {
         if (S.phase !== 'playing' && S.phase !== 'reveal') return;
         playSfxFor('blink', loser);
         log(`👀 Duelo de miradas: ${loser === S.playerId && !S.isSpectator ? 'pestañeaste' : `${nameOf(loser)} pestañeó`} primero`, 'chat');
         if (S.phase === 'playing') _showQuickChatBubble(loser, '¡Pestañeé!');
-      }, 2750);
+      }, 2800);
     } else {
       const key = `${target}>${from}:${kind}`;
       playGesture('meet', [key, gesture.icon, ...two[0]], [key, gesture.icon, ...two[1]], sound(gesture.sfx));
@@ -4185,7 +4186,9 @@ function onGesture(msg) {
     }
   } else if (gesture) {
     if (kind === 'stare') {
-      playGesture('stare', ...two, sound('stare'));
+      const me = (pid) => pid === S.playerId && !S.isSpectator;
+      const label = me(from) ? `👀 Miras fijo a ${nameOf(target)}` : `👀 ${nameOf(from)} ${me(target) ? 'te mira' : `mira a ${nameOf(target)}`} fijo`;
+      window.Gestures2D?.stare(cardOf(from), cardOf(target), { label, ...sound('stare') });
     } else {
       const key = `${from}>${target}:${kind}`;
       playGesture('offer', [key, gesture.icon, ...two[0]], [key, gesture.icon, ...two[1]], sound('offer'));
@@ -4321,6 +4324,9 @@ function onEmojiThrown(msg) {
     if (msg.target_id === S.playerId) {
       playSfxFor('emojiHit', msg.from_id);
       showEmojiReturn(msg.from_id, msg.emoji);
+      window.Gestures2D?.splat(msg.emoji);
+    } else {
+      window.Gestures2D?.stain(cardOf(msg.target_id), msg.emoji);
     }
   };
   if (window.Table3D?.throwEmoji(seatOf(msg.from_id), seatOf(msg.target_id), msg.emoji, { avoid: tableAvoid(), onHit })) return;

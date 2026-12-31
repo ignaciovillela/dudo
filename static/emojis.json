@@ -1,9 +1,11 @@
 [
+  { "emoji": "🍅",  "level": 1  },
   { "emoji": "🕓",  "level": 1  },
   { "emoji": "❓",  "level": 1  },
   { "emoji": "👍",  "level": 1  },
   { "emoji": "👎",  "level": 1  },
   { "emoji": "🎲",  "level": 2  },
+  { "emoji": "🥚",  "level": 2  },
   { "emoji": "👏",  "level": 2  },
   { "emoji": "💤",  "level": 2  },
   { "emoji": "🥶",  "level": 3  },

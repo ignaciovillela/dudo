@@ -16,6 +16,15 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.18.0] - 2026-12-31
+
+### Added
+- Tomate y huevo para tirar. Quien recibe un tomate, huevo o 💩 queda con la pantalla manchada unos segundos y puede limpiarla tocando las manchas; a los demás se les mancha su tarjeta.
+- Papel picado al ganar la partida también en la vista 2D.
+
+### Changed
+- «Mirar fijo» se rehízo en 2D: un haz de quien mira a su víctima con un cartel que lo dice, y en el duelo dos haces que se empujan hasta que alguien pestañea.
+
 ## [0.17.0] - 2026-12-31
 
 ### Added
