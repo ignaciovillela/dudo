@@ -16,6 +16,15 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.17.0] - 2026-12-31
+
+### Added
+- Cachipún contra un rival: se elige en secreto, el rival responde y las manos se abren a la vez (2D y 3D). Los bots también juegan.
+- Botón **Devolver** cuando te tiran un emoji.
+
+### Fixed
+- El fantasma que se está destapando ya no sale a asustar al mismo tiempo.
+
 ## [0.16.0] - 2026-12-31
 
 ### Changed

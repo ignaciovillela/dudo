@@ -2421,6 +2421,56 @@
       return true;
     }
 
+    // Cachipún: tres sacudidas con el puño y las dos manos se abren a la vez.
+    rps(key, from, to, { hands, winner, avoid = [], onHit } = {}) {
+      const T = this.T, L = this.layout;
+      const waiting = this.offers?.get(key);
+      if (waiting) waiting.gone = true;
+      const seats = [from, to].map((pid) => (pid === null ? this.me : this.seats.get(pid)));
+      const fx = this.fxFailed || reduceMotion || !L || !seats[0] || !seats[1] ? null : this._emojiLayer();
+      if (!fx) return false;
+      const size = L.die * (isCompact() ? 1.15 : 1.5);
+      const spot = this._landingSpot(seats[0].group.position, from === null ? L.die : seats[0].dieSize, size * 2.6, avoid);
+      const mid = this._above(spot, size * 0.6);
+      const pair = seats.map((s, i) => ({ i, start: s.group.position.clone().setY(L.die * 1.5), fist: this._emojiMesh('✊'), hand: this._emojiMesh(hands[i]) }));
+      const order = pair[0].start.x > pair[1].start.x ? [...pair].reverse() : pair;
+      for (const p of pair) fx.scene.add(p.fist, p.hand);
+      fx.live++;
+      fx.canvas.hidden = false;
+      const turn = new T.Quaternion(), up = new T.Vector3(0, 1, 0), front = new T.Vector3(0, 0, 1), end = new T.Vector3();
+      const total = 3200;
+      let shown = false;
+      this._tween(total, 0, (q) => {
+        const ms = q * total, go = easeInOutQuad(Math.min(1, ms / 430)), back = easeInOutQuad(Math.max(0, Math.min(1, (ms - 2750) / 450)));
+        const bob = ms > 430 && ms < 1350 ? Math.abs(Math.sin((ms - 430) / 920 * Math.PI * 3)) : 0;
+        if (ms >= 1350 && !shown) {
+          shown = true;
+          this._burst('✨', mid, size);
+          onHit?.();
+        }
+        const grow = easeInOutQuad(Math.max(0, Math.min(1, (ms - 1600) / 300)));
+        order.forEach((p, k) => {
+          const side = k ? 1 : -1, won = winner === p.i, lost = winner !== null && !won;
+          end.copy(mid);
+          end.x += side * size * 0.75;
+          end.y += bob * size * 0.45;
+          for (const mesh of [p.fist, p.hand]) {
+            mesh.visible = (mesh === p.hand) === shown;
+            mesh.position.copy(p.start).lerp(end, go * (1 - back));
+            mesh.position.y += L.die * 9 * go * (1 - go) * 0.6;
+            mesh.quaternion.copy(this.camera.quaternion)
+              .multiply(turn.setFromAxisAngle(up, k ? 0 : Math.PI))
+              .multiply(turn.setFromAxisAngle(front, lost ? -0.45 * grow : bob * 0.35));
+            mesh.scale.setScalar(size * Math.max(0.001, (0.3 + 0.7 * go) * (1 - back) * (1 + (won ? 0.45 : lost ? -0.3 : 0) * grow)));
+          }
+        });
+      }, () => {
+        for (const p of pair) fx.scene.remove(p.fist, p.hand);
+        fx.live--;
+      }, 'fx');
+      return true;
+    }
+
     // Tréboles que suben girando alrededor de su cacho (o de mis dados).
     luck(pid) {
       const T = this.T, L = this.layout, seat = pid === null ? this.me : this.seats.get(pid);
@@ -2712,6 +2762,7 @@
     scare(from, to, opts) { return this.isActive() && this._scene.ghostScare(from, to, opts); },
     offer(key, emoji, from, to, opts) { return this.isActive() && this._scene.offer(key, emoji, from, to, opts); },
     meet(key, emoji, from, to, opts) { return this.isActive() && this._scene.meet(key, emoji, from, to, opts); },
+    rps(key, from, to, opts) { return this.isActive() && this._scene.rps(key, from, to, opts); },
     luck(pid) { return this.isActive() && this._scene.luck(pid); },
     ghostFail() { if (this.isActive()) this._scene.ghostFail(); },
     knock(pid, opts) { return this.isActive() && this._scene.knock(pid, opts); },

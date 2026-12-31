@@ -47,10 +47,12 @@ _FAST_DELAY_FACTOR = 0.12
 # quedan fuera: el cliente envía varios seguidos, por ejemplo al aceptar la revancha.
 _CHAT_MESSAGES = frozenset({"emoji", "gesture", "quick_chat", "audio_clip", "rename", "dice_set"})
 # Gestos sobre la mesa: no cambian la partida. Los de `_AIMED_GESTURES` van dirigidos a alguien.
-_GESTURES = frozenset({"knock", "rattle", "luck", "stare", "toast", "five", "scare"})
-_AIMED_GESTURES = frozenset({"stare", "toast", "five", "scare"})
-# Se responden devolviendo el mismo gesto: duelo de miradas, salud, choque de manos.
-_REPLY_GESTURES = frozenset({"stare", "toast", "five"})
+_GESTURES = frozenset({"knock", "rattle", "luck", "stare", "toast", "five", "scare", "rps"})
+_AIMED_GESTURES = frozenset({"stare", "toast", "five", "scare", "rps"})
+# Se responden devolviendo el mismo gesto: duelo de miradas, salud, choque de manos, cachipún.
+_REPLY_GESTURES = frozenset({"stare", "toast", "five", "rps"})
+# Cachipún: cada elección le gana a la que está a su derecha.
+_RPS_BEATS = {"rock": "scissors", "paper": "rock", "scissors": "paper"}
 _REPLY_WINDOW = 9.0  # segundos para responder
 _GESTURE_COOLDOWN = 2.5  # segundos entre gestos de una misma persona
 _PLAY_MESSAGES = frozenset({"bid", "paso", "dudo", "calzo", "direction"})
@@ -104,6 +106,7 @@ class GameManager:
         self.gesture_tasks: set[asyncio.Task] = set()
         # (sala, quien ofrece, a quién, gesto) → hasta cuándo se puede responder
         self.gesture_offers: dict[tuple, float] = {}
+        self.rps_choices: dict[tuple, str] = {}  # elección de quien retó: secreta hasta que responden
         self.turn_timeout_tasks: dict[str, asyncio.Task] = {}
         self.disconnect_resolution_tasks: dict[tuple[str, str], asyncio.Task] = {}
         self.room_cleanup_tasks: dict[str, asyncio.Task] = {}
@@ -1573,6 +1576,11 @@ class GameManager:
             target_id = msg.get("target_id")
             if not isinstance(target_id, str) or target_id not in game.players or target_id == player_id:
                 return
+        choice = None
+        if kind == "rps":
+            choice = random.choice(list(_RPS_BEATS)) if sender.is_bot else msg.get("choice")
+            if not isinstance(choice, str) or choice not in _RPS_BEATS:
+                return
         now = time.monotonic()
         self.gesture_offers = {k: until for k, until in self.gesture_offers.items() if until > now}
         # Responder no espera la pausa: cada ofrecimiento sirve una sola vez.
@@ -1584,7 +1592,18 @@ class GameManager:
             self.last_message_at[key] = now
             if kind in _REPLY_GESTURES:
                 self.gesture_offers[(room_id, player_id, target_id, kind)] = now + _REPLY_WINDOW
+        rps = {}
+        if kind == "rps":
+            if not reply:
+                self.rps_choices[(room_id, player_id, target_id)] = choice
+            else:
+                other = self.rps_choices.pop((room_id, target_id, player_id), None)
+                if other is None:
+                    return
+                winner = None if other == choice else (player_id if _RPS_BEATS[choice] == other else target_id)
+                rps = {"choices": {player_id: choice, target_id: other}, "winner_id": winner}
         await self._broadcast(room_id, {
+            **rps,
             "type": "gesture",
             "kind": kind,
             "from_id": player_id,
@@ -1615,7 +1634,7 @@ class GameManager:
         others = [p.id for p in game.players.values() if p.id != bot.id and p.dice_count > 0]
         if not others:
             return
-        kind = "scare" if bot.dice_count <= 0 else random.choice(["stare", "toast", "five", "rattle", "luck", "knock"])
+        kind = "scare" if bot.dice_count <= 0 else random.choice(["stare", "toast", "five", "rps", "rattle", "luck", "knock"])
         self._gesture_later(room_id, game, bot.id, {"kind": kind, "target_id": random.choice(others)}, 0.6, 2.0)
 
     def _gesture_later(self, room_id: str, game: Game, bot_id: str, msg: dict, least: float, most: float):

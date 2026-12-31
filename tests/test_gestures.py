@@ -100,3 +100,21 @@ def test_bots_answer(manager, monkeypatch):  # noqa: F811
     monkeypatch.setattr(manager, "_gesture_later", lambda room, g, bot, msg, *_: asked.append((bot, msg)))
     offer(manager, "b", "toast", "c")
     assert asked == [("c", {"kind": "toast", "target_id": "b"})]
+
+
+def test_rock_paper_scissors_hides_the_choice_until_answered(manager):  # noqa: F811
+    _, ws = table(manager)
+    send(manager, "b", kind="rps", target_id="c", choice="rock")
+    offered = ws["c"].of_type("gesture")[-1]
+    assert offered["reply"] is False and "choices" not in offered
+    send(manager, "c", kind="rps", target_id="b", choice="paper")
+    result = ws["yo"].of_type("gesture")[-1]
+    assert result["choices"] == {"c": "paper", "b": "rock"}
+    assert result["winner_id"] == "c"
+
+
+def test_rock_paper_scissors_needs_a_valid_choice(manager):  # noqa: F811
+    _, ws = table(manager)
+    send(manager, "b", kind="rps", target_id="c", choice="lagarto")
+    send(manager, "b", kind="rps", target_id="c")
+    assert not ws["c"].of_type("gesture")
