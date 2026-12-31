@@ -346,3 +346,20 @@ def test_saved_rooms_keep_their_ghost_rule(manager, saved, expected):  # noqa: F
     other = GameManager()
     other._restore_room_from_state("test", state)
     assert other.games["test"].rules.allow_ghost_gavilan is expected
+
+
+def test_failed_ghost_stays_secret_until_the_round_ends(manager):  # noqa: F811
+    game, sockets = seat(manager, {"a": [3, 3], "b": [4, 5], "z": []}, current="b")
+    game.rules.allow_ghost_gavilan = True
+    game.initial_total_dice = 6
+    game.current_bid = bid(2, 3)
+    run(manager.handle_message("test", "z", {"type": "dudo"}))  # hay dos treses: falla
+
+    assert sockets["z"].of_type("ghost_failed")
+    assert not sockets["a"].of_type("reveal") and not sockets["b"].of_type("reveal")
+    assert game.public_ghost_cooldown("z") == 0 and game.ghost_cooldown_for("z") > 0
+
+    run(manager.handle_message("test", "b", {"type": "dudo"}))
+    for pid in ("a", "b"):
+        assert sockets[pid].of_type("reveal")[0]["ghost_fails"] == [{"player_id": "z", "name": game.players["z"].name}]
+    assert game.ghost_round_fails == []

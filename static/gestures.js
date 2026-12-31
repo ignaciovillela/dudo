@@ -136,6 +136,35 @@
       return true;
     },
 
+    // Fallo destapado: se infla, intenta un «¡BU!» y sale disparado como un globo.
+    fizzle(card) {
+      if (reduceMotion || !card) return false;
+      const size = compact() ? 70 : 104, rect = card.getBoundingClientRect();
+      // El hueco incluye el globo de texto, que va debajo: no tapa dados de nadie.
+      const a = center(rect), room = spotNear(rect, size, size * 1.45);
+      const spot = { x: room.x, y: room.y - size * 0.18 };
+      const el = put('g-ghost g-ghost--fizzle', ghostSvg() + '<b class="g-boo">¡B…!</b>');
+      el.style.width = `${size}px`;
+      card.classList.add('ghost-away');
+      let leaked = false;
+      run(2600, (t) => {
+        const up = out(clamp(t / 0.3)), leak = clamp((t - 0.38) / 0.4), back = ease(clamp((t - 0.8) / 0.2));
+        const wild = hump(leak);
+        if (leak > 0 && !leaked) {
+          leaked = true;
+          el.querySelector('.g-boo').textContent = 'pfff…';
+        }
+        el.classList.toggle('g-ghost--boo', t > 0.2 && t < 0.62);
+        const x = a.x + (spot.x - a.x) * up, y = a.y + (spot.y - a.y) * up;
+        place(el, x + (a.x - x) * back + Math.sin(leak * 22) * 14 * wild, y + (a.y - y) * back - 30 * wild, {
+          s: Math.max(0.05, up * (1 - leak * 0.65) + 0.25 * up * (1 - leak) - back * 0.2),
+          r: Math.sin(leak * 28) * 75 * wild + (leak >= 1 ? 90 * (1 - back) : 0),
+          o: Math.min(1, t * 8, (1 - t) * 10),
+        });
+      }, () => { el.remove(); document.querySelectorAll('.ghost-away').forEach((c) => c.classList.remove('ghost-away')); });
+      return true;
+    },
+
     // Nace un fantasma: se levanta de la tarjeta y se encoge hasta su lugar.
     rise(card) {
       if (reduceMotion || !card) return;

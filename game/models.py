@@ -212,6 +212,7 @@ class Game:
     best_streaks: dict = field(default_factory=dict)  # pid → mejor racha de esta partida
     ghost_failures: dict = field(default_factory=dict)  # pid → fallos fantasma acumulados
     ghost_cooldown: dict = field(default_factory=dict)   # pid → rondas restantes de espera fantasma
+    ghost_round_fails: list = field(default_factory=list)  # fallos fantasma aún secretos de esta ronda
     initial_total_dice: int = 0  # suma de dados al empezar la partida (para ratio fantasma)
     obligado: Optional[ObligadoState] = None  # ronda de obligado en curso
     obligado_used: set = field(default_factory=set)  # jugadores que ya obligaron
@@ -253,6 +254,12 @@ class Game:
     def ghost_cooldown_for(self, pid: str) -> int:
         return self.ghost_cooldown.get(pid, 0)
 
+    def public_ghost_cooldown(self, pid: str) -> int:
+        """Lo que ven los demás: mientras dura la ronda, un fallo no se nota."""
+        if self.phase == "playing" and any(f["player_id"] == pid for f in self.ghost_round_fails):
+            return 0
+        return self.ghost_cooldown_for(pid)
+
     def init_ghost_cooldown(self, pid: str):
         """Al ser eliminado, setea cooldown inicial."""
         self.ghost_cooldown[pid] = 2 + self.ghost_failures.get(pid, 0)
@@ -266,6 +273,8 @@ class Game:
     def record_ghost_failure(self, pid: str):
         self.ghost_failures[pid] = self.ghost_failures.get(pid, 0) + 1
         self.ghost_cooldown[pid] = 2 + self.ghost_failures[pid]
+        player = self.players.get(pid)
+        self.ghost_round_fails.append({"player_id": pid, "name": player.name if player else "?"})
 
     def can_ghost_gavilan(self, pid: str) -> bool:
         player = self.players.get(pid)

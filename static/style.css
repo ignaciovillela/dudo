@@ -5171,7 +5171,9 @@ button.direction-indicator { padding: 0; font: inherit; font-size: 1.2rem; }
 .g-boo { position: absolute; left: 88%; top: -6%; font: 800 1.15rem/1 Inter, sans-serif; color: #1b1430; background: #fff; padding: 6px 9px; border-radius: 12px 12px 12px 2px; opacity: 0; }
 .g-ghost--flip .g-boo { left: auto; right: 88%; border-radius: 12px 12px 2px 12px; }
 .g-ghost--boo .g-boo { opacity: 1; }
+.g-ghost--fizzle .g-boo { left: 50%; right: auto; top: 96%; translate: -50% 0; border-radius: 12px; }
 .ghost-away .ghost-chip { visibility: hidden; }
+.reveal-result .rr-ghost { color: #c4b5fd; font-weight: 700; }
 .ghost-chip .ghost-svg { width: 1.1em; }
 .player-card .ghost-chip { font-size: 1.35rem; margin: -5px 0; }
 .gesture-reply {
