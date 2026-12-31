@@ -317,6 +317,37 @@
       return true;
     },
 
+    // Cachipún: tres sacudidas con el puño y las dos manos se abren a la vez.
+    rps(key, fromEl, toEl, { hands, winner, onHit } = {}) {
+      offers.get(key)?.();
+      if (reduceMotion || !fromEl || !toEl) return false;
+      const size = emojiSize(), spot = spotNear(fromEl.getBoundingClientRect(), size * 2.6, size * 1.6);
+      const pair = [fromEl, toEl].map((el, i) => ({ i, from: center(el.getBoundingClientRect()), el: put('g-emoji', '✊') }));
+      pair.forEach((p) => { p.el.style.fontSize = `${size}px`; });
+      const order = pair[0].from.x > pair[1].from.x ? [...pair].reverse() : pair;
+      let shown = false;
+      run(3200, (t, ms) => {
+        const go = ease(clamp(ms / 430)), back = ease(clamp((ms - 2750) / 450)), shaking = ms > 430 && ms < 1350;
+        const bob = shaking ? Math.abs(Math.sin((ms - 430) / 920 * Math.PI * 3)) : 0;
+        if (ms >= 1350 && !shown) {
+          shown = true;
+          pair.forEach((p) => { p.el.textContent = hands[p.i]; });
+          spark(spot.x, spot.y, size * 2.2);
+          onHit?.();
+        }
+        const grow = ease(clamp((ms - 1600) / 300));
+        order.forEach((p, k) => {
+          const side = k ? 1 : -1, won = winner === p.i, lost = winner !== null && !won;
+          const x = spot.x + side * size * 0.75, y = spot.y - bob * size * 0.45;
+          place(p.el, p.from.x + (x - p.from.x) * (go - back), p.from.y + (y - p.from.y) * (go - back), {
+            s: (0.3 + 0.7 * go) * (1 - back * 0.7) * (1 + (won ? 0.45 : lost ? -0.3 : 0) * grow), sx: k ? 1 : -1,
+            r: lost ? side * 25 * grow : -side * bob * 20, o: Math.min(1, go * 4, (1 - back) * 3) * (lost ? 1 - 0.45 * grow : 1),
+          });
+        });
+      }, () => pair.forEach((p) => p.el.remove()));
+      return true;
+    },
+
     ghostSvg,
   };
 

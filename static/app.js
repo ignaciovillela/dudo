@@ -4101,10 +4101,10 @@ const tableAvoid = () => [...document.querySelectorAll('.game-table .player-card
 const GESTURE_COOLDOWN_MS = 2600;
 let _gestureAt = -Infinity;
 
-function sendGesture(kind, targetId = null) {
+function sendGesture(kind, targetId = null, extra = {}) {
   if (S.isSpectator || performance.now() - _gestureAt < GESTURE_COOLDOWN_MS) return;
   _gestureAt = performance.now();
-  send({ type: 'gesture', kind, target_id: targetId });
+  send({ type: 'gesture', kind, target_id: targetId, ...extra });
 }
 
 const cardOf = (pid) => (pid === S.playerId && !S.isSpectator
@@ -4126,8 +4126,11 @@ function showScare(fromId, targetId) {
 }
 
 // El gavilán fantasma fallido: se infla, intenta asustar y se desinfla.
+const _fizzlingUntil = new Map(); // mientras tanto ese fantasma no puede salir a asustar
+
 function showGhostFizzle(pid) {
   if (S.phase === 'lobby') return;
+  _fizzlingUntil.set(pid, performance.now() + 2800);
   playSfxFor('boo', pid);
   playGesture('fizzle', [seatOf(pid)], [cardOf(pid)]);
 }
@@ -4137,7 +4140,10 @@ const REPLY_GESTURES = {
   stare: { icon: '👀', answer: 'Sostener la mirada', offered: 'te mira fijo' },
   toast: { icon: '🍺', answer: '¡Salud!', offered: 'brinda contigo', done: 'brindan', sfx: 'clink' },
   five: { icon: '✋', answer: 'Chocar', offered: 'te ofrece la mano', done: 'chocan los cinco', sfx: 'clap' },
+  rps: { icon: '✊', offered: 'te reta a un cachipún' },
 };
+const RPS = [['rock', '✊', 'Piedra'], ['paper', '✋', 'Papel'], ['scissors', '✌️', 'Tijera']];
+const rpsIcon = (choice) => RPS.find(([id]) => id === choice)?.[1] || '✊';
 const REPLY_MS = 8000; // el servidor espera 9 s
 
 function onGesture(msg) {
@@ -4149,7 +4155,7 @@ function onGesture(msg) {
   const nameOf = (pid) => (pid === S.playerId && !S.isSpectator ? 'Tú' : S.players[pid]?.name || msg.from_name);
   const gesture = REPLY_GESTURES[kind];
   if (kind === 'scare') {
-    showScare(from, target);
+    if (!(_fizzlingUntil.get(from) > performance.now())) showScare(from, target);
   } else if (kind === 'knock') {
     if (!playGesture('knock', ...one, sound('knock'))) playSfxFor('knock', from);
   } else if (kind === 'rattle' || kind === 'luck') {
@@ -4157,7 +4163,9 @@ function onGesture(msg) {
     playGesture(kind, ...one);
   } else if (gesture && msg.reply) {
     hideGestureReply(target);
-    if (kind === 'stare') {
+    if (kind === 'rps') {
+      showRps(msg, nameOf);
+    } else if (kind === 'stare') {
       // Cada par de ojos junto a su dueño, mirando al rival.
       const loser = msg.loser_id;
       playGesture('stare', ...two, { duel: true, loses: loser === from, ...sound('stare') });
@@ -4189,38 +4197,90 @@ function onGesture(msg) {
   }
 }
 
-// Botón para responder: va sobre mi nombre, donde no tapa la mesa ni los controles.
+// El cachipún: las dos manos se agitan, se abren a la vez y la ganadora crece.
+function showRps(msg, nameOf) {
+  const { from_id: from, target_id: target, winner_id: winner, choices } = msg;
+  // Se dibuja en orden: quien retó (el destino de la respuesta) y quien contestó.
+  const ids = [target, from];
+  const hands = ids.map((id) => rpsIcon(choices[id]));
+  const won = winner ? ids.indexOf(winner) : null;
+  const key = `${target}>${from}:rps`;
+  const opts = { hands, winner: won, onHit: () => playSfxFor(winner ? 'clap' : 'blink', winner || from) };
+  playGesture('rps', [key, ...ids.map(seatOf)], [key, ...ids.map(cardOf)], opts);
+  setTimeout(() => {
+    if (S.phase !== 'playing' && S.phase !== 'reveal') return;
+    const me = (id) => id === S.playerId && !S.isSpectator;
+    const result = !winner ? 'empate' : me(winner) ? 'ganaste tú' : `gana ${nameOf(winner)}`;
+    log(`✊ Cachipún: ${hands[0]} contra ${hands[1]}, ${result}`, 'chat');
+    if (winner && S.phase === 'playing') _showQuickChatBubble(winner, '¡Gané!');
+  }, 2700);
+}
+
+// Botones de respuesta: van sobre mi nombre, donde no tapan la mesa ni los controles.
 let _replyTimer = null;
-function showGestureReply(kind, fromId) {
+function showReplyButtons(fromId, buttons, ms) {
   hideGestureReply();
   const label = document.querySelector('#self-card .my-label')?.getBoundingClientRect();
   if (!label?.width) return;
-  const { icon, answer } = REPLY_GESTURES[kind];
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.id = 'gesture-reply';
-  btn.className = 'gesture-reply';
-  btn.dataset.from = fromId;
-  btn.style.left = `${label.left + label.width / 2}px`;
+  const box = document.createElement('div');
+  box.id = 'gesture-reply';
+  box.className = 'gesture-replies';
+  box.dataset.from = fromId;
+  for (const { icon, text, title, onPick } of buttons) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gesture-reply';
+    btn.style.setProperty('--ms', `${ms}ms`);
+    btn.innerHTML = `<span aria-hidden="true">${icon}</span> ${text}`;
+    btn.setAttribute('aria-label', title);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideGestureReply();
+      onPick();
+    });
+    box.appendChild(btn);
+  }
   // Con las tarjetas 2D mis dados van justo debajo: el botón se corre hacia arriba para no pisarlos.
   const dice = window.Table3D?.isActive() ? null : document.querySelector('#my-dice-row .die')?.getBoundingClientRect();
-  btn.style.top = `${Math.min(label.top + label.height / 2, dice ? dice.top - 23 : Infinity)}px`;
-  btn.style.setProperty('--ms', `${REPLY_MS}ms`);
-  btn.innerHTML = `<span aria-hidden="true">${icon}</span> ${answer}`;
-  btn.setAttribute('aria-label', `${answer}: ${S.players[fromId]?.name || ''} ${REPLY_GESTURES[kind].offered}`);
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    send({ type: 'gesture', kind, target_id: fromId });
-    hideGestureReply();
-  });
-  document.body.appendChild(btn);
-  _replyTimer = setTimeout(hideGestureReply, REPLY_MS);
+  box.style.top = `${Math.min(label.top + label.height / 2, dice ? dice.top - 23 : Infinity)}px`;
+  document.body.appendChild(box);
+  const half = box.offsetWidth / 2 + 6;
+  box.style.left = `${Math.min(window.innerWidth - half, Math.max(half, label.left + label.width / 2))}px`;
+  _replyTimer = setTimeout(hideGestureReply, ms);
 }
+
+// Las tres manos del cachipún; `pick` recibe la elegida.
+function showRpsChoice(rivalId, pick) {
+  const rival = S.players[rivalId]?.name || '';
+  showReplyButtons(rivalId, RPS.map(([id, icon, text]) => (
+    { icon, text, title: `${text} contra ${rival}`, onPick: () => pick(id) })), REPLY_MS);
+}
+
+function showGestureReply(kind, fromId) {
+  const reply = (extra) => send({ type: 'gesture', kind, target_id: fromId, ...extra });
+  if (kind === 'rps') {
+    showRpsChoice(fromId, (choice) => reply({ choice }));
+    return;
+  }
+  const { icon, answer, offered } = REPLY_GESTURES[kind];
+  showReplyButtons(fromId, [{ icon, text: answer, title: `${answer}: ${S.players[fromId]?.name || ''} ${offered}`, onPick: () => reply() }], REPLY_MS);
+}
+
+// Un emoji que me tiran se puede devolver; no le quita el lugar a un ofrecimiento pendiente.
+function showEmojiReturn(fromId, emoji) {
+  if (S.isSpectator || fromId === S.playerId || !S.players[fromId]) return;
+  const current = document.getElementById('gesture-reply');
+  if (current && !current.dataset.emoji) return;
+  showReplyButtons(fromId, [{ icon: emoji, text: 'Devolver', title: `Devolver ${emoji} a ${S.players[fromId].name}`, onPick: () => throwEmoji(fromId, emoji) }], 5000);
+  const box = document.getElementById('gesture-reply');
+  if (box) box.dataset.emoji = emoji;
+}
+
 function hideGestureReply(onlyFrom = null) {
-  const btn = document.getElementById('gesture-reply');
-  if (!btn || (typeof onlyFrom === 'string' && btn.dataset.from !== onlyFrom)) return;
+  const box = document.getElementById('gesture-reply');
+  if (!box || (typeof onlyFrom === 'string' && box.dataset.from !== onlyFrom)) return;
   clearTimeout(_replyTimer);
-  btn.remove();
+  box.remove();
 }
 window.addEventListener('resize', () => hideGestureReply());
 
@@ -4258,7 +4318,10 @@ function onEmojiThrown(msg) {
   // El sonido va con el golpe, no con el lanzamiento.
   const onHit = () => {
     triggerHitEffect(msg.target_id);
-    if (msg.target_id === S.playerId) playSfxFor('emojiHit', msg.from_id);
+    if (msg.target_id === S.playerId) {
+      playSfxFor('emojiHit', msg.from_id);
+      showEmojiReturn(msg.from_id, msg.emoji);
+    }
   };
   if (window.Table3D?.throwEmoji(seatOf(msg.from_id), seatOf(msg.target_id), msg.emoji, { avoid: tableAvoid(), onHit })) return;
   animateEmojiThrow(msg.from_id, msg.target_id, msg.emoji, onHit);
@@ -4409,7 +4472,7 @@ function _efBuildPopup() {
   // Gestos: sobre un rival, los que van dirigidos; sobre mí, los de toda la mesa.
   const gestures = document.createElement('div');
   gestures.className = 'ef-gestures';
-  for (const [kind, icon, label] of [['stare', '👀', 'Mirar fijo'], ['toast', '🍺', 'Brindar'], ['five', '✋', 'Chocar los cinco'], ['scare', '👻', 'Asustar'],
+  for (const [kind, icon, label] of [['stare', '👀', 'Mirar fijo'], ['toast', '🍺', 'Brindar'], ['five', '✋', 'Chocar los cinco'], ['rps', '✌️', 'Cachipún'], ['scare', '👻', 'Asustar'],
     ['knock', '✊', 'Golpear la mesa'], ['rattle', '🎲', 'Agitar mi cacho'], ['luck', '🍀', 'Pedir suerte']]) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -4420,8 +4483,10 @@ function _efBuildPopup() {
       e.preventDefault();
       e.stopPropagation();
       const aimed = kind in REPLY_GESTURES || kind === 'scare';
-      sendGesture(kind, aimed ? _efPid : null);
+      const rival = _efPid;
       _efHide();
+      if (kind === 'rps') showRpsChoice(rival, (choice) => sendGesture(kind, rival, { choice }));
+      else sendGesture(kind, aimed ? rival : null);
     });
     gestures.appendChild(btn);
   }
@@ -4482,7 +4547,7 @@ function _efRefreshPopupLocks() {
   if (audioSep) audioSep.style.display = isSelf ? '' : 'none';
   if (audios)   audios.style.display   = isSelf ? '' : 'none';
   const alive = (S.players[S.playerId]?.dice_count ?? 0) > 0;
-  const allowed = { stare: !isSelf, toast: !isSelf, five: !isSelf, scare: !isSelf && !alive, knock: isSelf, rattle: isSelf && alive, luck: isSelf && alive };
+  const allowed = { stare: !isSelf, toast: !isSelf, five: !isSelf, rps: !isSelf, scare: !isSelf && !alive, knock: isSelf, rattle: isSelf && alive, luck: isSelf && alive };
   const canGesture = !S.isSpectator && !!S.rules?.allow_throwable_emojis;
   _efPopup.querySelectorAll('.ef-gesture').forEach((b) => { b.style.display = canGesture && allowed[b.dataset.kind] ? '' : 'none'; });
   const kick = _efPopup.querySelector('.ef-kick');
