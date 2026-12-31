@@ -106,6 +106,28 @@
     el?.animate?.({ translate: ['0 0', `${-px}px 0`, `${px}px 0`, `${-px * 0.7}px 0`, `${px * 0.6}px 0`, `${-px * 0.3}px 0`, '0 0'] }, { duration: 480, easing: 'ease-out' });
   }
 
+  let stopStare = null; // una sola mirada a la vez
+
+  const SPLATS = { '🍅': ['#d8362a', '#9d1f17'], '🥚': ['#fdf6e3', '#f5b52e'], '💩': ['#7a4a22', '#4f2d12'] };
+  // Mancha plana: borde irregular, gotas sueltas y un par de chorreos que bajan.
+  function splatSvg(main, dark, emoji) {
+    const pts = Array.from({ length: 22 }, (_, i) => {
+      const a = i / 22 * Math.PI * 2, r = (i % 2 ? 26 : 37) + Math.random() * 11;
+      return [50 + Math.cos(a) * r, 50 + Math.sin(a) * r];
+    });
+    const mid = (p, q) => `${(p[0] + q[0]) / 2} ${(p[1] + q[1]) / 2}`;
+    const path = `M${mid(pts.at(-1), pts[0])}${pts.map((p, i) => `Q${p[0]} ${p[1]} ${mid(p, pts[(i + 1) % pts.length])}`).join('')}Z`;
+    const drops = Array.from({ length: 7 }, () => {
+      const a = Math.random() * Math.PI * 2, r = 44 + Math.random() * 5;
+      return `<circle cx="${50 + Math.cos(a) * r}" cy="${50 + Math.sin(a) * r}" r="${1.5 + Math.random() * 3.5}"/>`;
+    }).join('');
+    const drips = [34, 52, 68].map((x) => `<rect class="g-drip" x="${x - 3.5}" y="62" width="7" height="${30 + Math.random() * 34}" rx="3.5"/>`).join('');
+    const core = emoji === '🥚' ? `<circle cx="50" cy="48" r="17" fill="${dark}"/><circle cx="44" cy="42" r="5" fill="#ffe08a"/>`
+      : `<ellipse cx="47" cy="50" rx="19" ry="16" fill="${dark}" opacity=".75"/><g fill="#fff" opacity=".35"><ellipse cx="35" cy="34" rx="9" ry="4.5" transform="rotate(-35 35 34)"/></g>`;
+    const seeds = emoji === '🍅' ? [[40, 46], [56, 56], [52, 40], [62, 47]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="2.4" ry="1.6" fill="#ffd9a0"/>`).join('') : '';
+    return `<svg viewBox="0 0 100 135" aria-hidden="true"><g class="g-blob" fill="${main}">${drips}<path d="${path}"/>${drops}${core}${seeds}</g></svg>`;
+  }
+
   const emojiSize = () => (compact() ? 40 : 60);
   const offers = new Map(); // `quien>a quien:gesto` → corta su espera
 
@@ -181,43 +203,66 @@
       }, () => el.remove());
     },
 
-    // Dos ojos junto a la víctima, que se clavan en ella. En un duelo cada par va junto
-    // a su dueño mirando al rival, y quien pierde pestañea.
-    stare(fromEl, toEl, { onHit, duel = false, loses = false } = {}) {
-      if (reduceMotion || !toEl || (duel && !fromEl)) return false;
-      const w = compact() ? 50 : 76, h = w * 0.62;
-      const near = duel ? fromEl : toEl, target = center(toEl.getBoundingClientRect());
-      const spot = spotNear(near.getBoundingClientRect(), w, h);
-      const start = fromEl ? center(fromEl.getBoundingClientRect()) : center(document.querySelector('.game-table').getBoundingClientRect());
-      const len = Math.hypot(target.x - spot.x, target.y - spot.y) || 1;
-      const gx = (target.x - spot.x) / len * 8, gy = (target.y - spot.y) / len * 9;
-      const eye = (x) => `<g transform="translate(${x} 31)"><ellipse rx="22" ry="27" fill="#fff" stroke="#1b1430" stroke-width="2.500"/><g class="ge-look"><ellipse rx="12" ry="14" fill="${loses ? '#c2703a' : '#2f7fd6'}"/><ellipse rx="6.500" ry="8" fill="#120d22"/><circle cx="4" cy="-5" r="3" fill="#fff"/></g><path class="ge-lid" fill="#d99a6c" stroke="#1b1430" stroke-width="2.500" d=""/></g>`;
-      const el = put('g-eyes', `<svg viewBox="0 0 100 62">${eye(25)}${eye(75)}</svg>`);
-      el.style.width = `${w}px`;
-      const looks = el.querySelectorAll('.ge-look'), lids = el.querySelectorAll('.ge-lid');
-      const FLY = 420, total = duel ? 3700 : 2900;
-      let landed = false;
-      run(total, (t, ms) => {
-        const go = ease(clamp(ms / FLY)), stay = ms - FLY;
-        if (stay >= 0 && !landed) { landed = true; onHit?.(); }
-        const lock = ease(clamp((stay - 380) / 170));
-        const gone = clamp((ms - total + 220) / 220);
-        const strain = duel ? clamp((stay - 700) / 1500) : 0;
-        const lost = loses && stay > 2300;
-        let shut = Math.max(lock * (duel ? 0.2 : 0.3), 1 - Math.abs(stay - 330) / 110, duel ? 0 : 1 - Math.abs(stay - 1500) / 90);
-        if (lost) shut = 0.55 + 0.45 * Math.abs(Math.cos((stay - 2300) / 85));
-        else if (duel) shut = Math.max(shut, 0.2 + strain * 0.12 * (1 + Math.sin(ms / 45)));
-        for (const g of looks) g.setAttribute('transform', `translate(${gx * lock} ${gy * lock})`);
-        const y = -27 + 54 * clamp(shut);
-        for (const l of lids) {
-          l.style.display = shut > 0.03 ? '' : 'none';
-          // Párpado: el óvalo del ojo, desde arriba hasta y.
-          const x = 22 * Math.sqrt(Math.max(0, 1 - (y / 27) ** 2));
-          l.setAttribute('d', `M${-x} ${y}A22 27 0 ${y > 0 ? 1 : 0} 1 ${x} ${y}Q0 ${y + 5} ${-x} ${y}Z`);
+    // Mirar fijo: un haz va de quien mira a su víctima y un cartel dice quién es quién.
+    // En el duelo los dos haces chocan, el punto se empuja y el de quien pestañea se corta.
+    stare(fromEl, toEl, { onHit, duel = false, loses = null, label = '', verdict = '' } = {}) {
+      if (!fromEl || !toEl) return false;
+      stopStare?.();
+      // El haz sale y llega al borde de cada tarjeta: no cruza sus dados.
+      const ra = fromEl.getBoundingClientRect(), rb = toEl.getBoundingClientRect(), ca = center(ra), cb = center(rb);
+      const edge = (r, c, other) => {
+        const k = Math.min(1, r.width / 2 / Math.abs(other.x - c.x || 1e-6), r.height / 2 / Math.abs(other.y - c.y || 1e-6));
+        return { x: c.x + (other.x - c.x) * k, y: c.y + (other.y - c.y) * k };
+      };
+      const a = edge(ra, ca, cb), b = edge(rb, cb, ca);
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
+      const wrap = put('g-stare');
+      wrap.innerHTML = `<svg class="gs-beams" width="100%" height="100%">
+        <polygon class="gs-cone gs-a"/><line class="gs-line gs-a"/><polygon class="gs-cone gs-b"/><line class="gs-line gs-b"/></svg>
+        <div class="gs-ring"></div>${duel ? '<div class="gs-ring"></div>' : ''}<div class="gs-pill"></div>`;
+      const [coneA, lineA, coneB, lineB] = wrap.querySelectorAll('polygon, line');
+      const rings = [...wrap.querySelectorAll('.gs-ring')], pill = wrap.querySelector('.gs-pill');
+      pill.textContent = label;
+      const box = (el, r) => Object.assign(el.style, { left: `${r.left - 6}px`, top: `${r.top - 6}px`, width: `${r.width + 12}px`, height: `${r.height + 12}px` });
+      box(rings[0], toEl.getBoundingClientRect());
+      if (duel) box(rings[1], fromEl.getBoundingClientRect());
+      const spot = spotNear({ left: (a.x + b.x) / 2, right: (a.x + b.x) / 2, top: (a.y + b.y) / 2, bottom: (a.y + b.y) / 2, width: 0, height: 0 },
+        pill.offsetWidth, pill.offsetHeight);
+      const beam = (cone, line, from, to, show) => {
+        cone.style.display = line.style.display = show > 0 ? '' : 'none';
+        const x = from.x + (to.x - from.x) * show, y = from.y + (to.y - from.y) * show, w = 6 + 16 * show;
+        cone.setAttribute('points', `${from.x},${from.y} ${x + nx * w},${y + ny * w} ${x - nx * w},${y - ny * w}`);
+        for (const [k, v] of [['x1', from.x], ['y1', from.y], ['x2', x], ['y2', y]]) line.setAttribute(k, v);
+      };
+      let clash = null, landed = false, said = false;
+      const total = duel ? 4200 : 3000;
+      const finish = run(total, (t, ms) => {
+        const go = ease(clamp(ms / 420));
+        if (go >= 1 && !landed) { landed = true; onHit?.(); }
+        if (!duel) {
+          beam(coneA, lineA, a, b, go);
+          beam(coneB, lineB, b, a, 0);
+        } else {
+          // El punto de choque se va corriendo hacia quien va a pestañear.
+          const push = ms < 700 ? 0 : clamp((ms - 700) / 1900);
+          const k = 0.5 + Math.sin(ms / 140) * 0.06 * (1 - push) + (loses === 'to' ? 0.22 : -0.22) * push;
+          const mid = { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+          const broken = ms > 2700;
+          beam(coneA, lineA, a, mid, broken && loses === 'from' ? 0 : go);
+          beam(coneB, lineB, b, mid, broken && loses === 'to' ? 0 : go);
+          if (ms > 420 && !clash) clash = put('g-clash', '💥');
+          if (clash) place(clash, mid.x, mid.y, { s: broken ? 1.8 : 1 + Math.sin(ms / 60) * 0.18, o: broken ? clamp(1 - (ms - 2700) / 400) : 1 });
+          if (broken && !said) {
+            said = true;
+            pill.textContent = verdict;
+            rings[loses === 'to' ? 0 : 1].classList.add('gs-ring--lost');
+          }
         }
-        place(el, start.x + (spot.x - start.x) * go + (strain && !lost ? Math.sin(ms / 19) * strain * 1.6 : 0), start.y + (spot.y - start.y) * go - hump(go) * 40 * (go < 1),
-          { s: Math.min(1, 0.3 + go) * (1 - gone) * (duel && !loses && stay > 2300 ? 1.18 : 1) + 0.001, r: lost ? 7 : 0 });
-      }, () => el.remove());
+        const pop = out(clamp(ms / 260));
+        pill.style.transform = `translate(${spot.x}px, ${spot.y}px) translate(-50%, -50%) scale(${0.6 + 0.4 * pop})`;
+        wrap.style.opacity = clamp((total - ms) / 300);
+      }, () => { clash?.remove(); wrap.remove(); if (stopStare === finish) stopStare = null; });
+      stopStare = finish;
       return true;
     },
 
@@ -346,6 +391,63 @@
         });
       }, () => pair.forEach((p) => p.el.remove()));
       return true;
+    },
+
+    // Te llegó un tomate (o algo peor): mancha la pantalla. Se limpia tocándola.
+    splat(emoji) {
+      const tint = SPLATS[emoji];
+      if (!tint || document.querySelectorAll('.g-splat').length > 3) return false;
+      const [main, dark] = tint, w = window.innerWidth, h = window.innerHeight;
+      const size = Math.min(230, Math.max(130, w * 0.42));
+      // Repartidas en la mitad de arriba y el medio: los botones de apostar quedan a la vista.
+      [[0.28, 0.24, 1], [0.72, 0.4, 0.8], [0.46, 0.55, 0.55]].forEach(([fx, fy, k], n) => {
+        const el = document.createElement('div');
+        el.className = 'g-splat';
+        const d = size * k;
+        Object.assign(el.style, { width: `${d}px`, height: `${d * 1.35}px`, left: `${w * fx - d / 2 + (Math.random() - 0.5) * 50}px`,
+          top: `${h * fy - d / 2 + (Math.random() - 0.5) * 50}px`, animationDelay: `${n * 90}ms` });
+        el.innerHTML = splatSvg(main, dark, emoji);
+        document.body.appendChild(el);
+        let gone = false;
+        const wipe = () => {
+          if (gone) return;
+          gone = true;
+          el.classList.add('g-splat--wiped');
+          setTimeout(() => el.remove(), 260);
+        };
+        for (const type of ['pointerdown', 'pointerenter']) el.querySelector('.g-blob').addEventListener(type, wipe);
+        setTimeout(wipe, 4500 + n * 300);
+      });
+      return true;
+    },
+
+    // La mancha chica que queda un rato sobre la tarjeta de quien lo recibió.
+    stain(card, emoji) {
+      const tint = SPLATS[emoji], r = card?.getBoundingClientRect();
+      if (!tint || !r?.width) return false;
+      const el = put('g-stain', splatSvg(tint[0], tint[1], emoji));
+      const d = Math.min(r.width, 78);
+      el.style.width = `${d}px`;
+      const at = center(r);
+      run(1800, (t) => place(el, at.x, at.y, { s: 0.3 + 0.7 * out(clamp(t * 5)), o: 0.8 * clamp((1 - t) * 3) }), () => el.remove());
+      return true;
+    },
+
+    // Gana la partida: su tarjeta salta y llueve papel picado.
+    celebrate(card) {
+      if (reduceMotion) return;
+      card?.animate?.({ translate: ['0 0', '0 -18px', '0 0', '0 -10px', '0 0'], scale: ['1', '1.08', '1', '1.04', '1'] }, { duration: 1500, easing: 'ease-out' });
+      const colors = ['#ffd58a', '#fff6e0', '#e8b86d', '#7ee2a8', '#c4b5fd'];
+      for (let i = 0; i < 70; i++) {
+        const el = document.createElement('i');
+        el.className = 'g-confetti';
+        el.style.background = colors[i % colors.length];
+        el.style.left = `${Math.random() * 100}vw`;
+        document.body.appendChild(el);
+        el.animate?.({ translate: ['0 -5vh', `${(Math.random() - 0.5) * 120}px 105vh`], rotate: ['0deg', `${(Math.random() - 0.5) * 1400}deg`] },
+          { duration: 1800 + Math.random() * 1600, delay: Math.random() * 700, easing: 'cubic-bezier(.3,.2,.6,1)', fill: 'both' });
+        setTimeout(() => el.remove(), 4200);
+      }
     },
 
     ghostSvg,

@@ -5160,7 +5160,31 @@ button.direction-indicator { padding: 0; font: inherit; font-size: 1.2rem; }
 .g-emoji { line-height: 1; filter: drop-shadow(0 4px 5px rgba(0,0,0,0.5)); }
 .g-ring { aspect-ratio: 1.9; border: 4px solid #ffd58a; border-radius: 50%; }
 .g-spark path { stroke: #ffd977; stroke-width: 6; stroke-linecap: round; }
-.g-eyes { filter: drop-shadow(0 4px 5px rgba(0,0,0,0.5)); }
+.gesture-layer > .g-stare { width: 100%; height: 100%; }
+.gesture-layer .g-stare svg { width: 100%; height: 100%; }
+.g-stare > * { position: absolute; }
+.gs-cone { fill: rgba(255,213,138,0.22); }
+.gs-line { stroke: #ffd58a; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 10 9; animation: gsMarch 0.5s linear infinite; }
+.gs-cone.gs-b { fill: rgba(125,211,252,0.22); }
+.gs-line.gs-b { stroke: #7dd3fc; }
+.gs-ring { border: 3px solid #ffd58a; border-radius: 14px; box-shadow: 0 0 16px rgba(255,213,138,0.8); animation: gsPulse 0.8s ease-in-out infinite alternate; }
+.gs-ring + .gs-ring { border-color: #7dd3fc; box-shadow: 0 0 16px rgba(125,211,252,0.8); }
+.gs-ring--lost { border-color: #ff6b5e !important; box-shadow: 0 0 18px #ff6b5e !important; }
+.gs-pill { left: 0; top: 0; white-space: nowrap; padding: 7px 14px; border-radius: 18px; background: #fff3d6; color: #1b1430; font: 800 0.95rem/1.2 Inter, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
+.g-clash { font-size: 34px; line-height: 1; }
+@keyframes gsMarch { to { stroke-dashoffset: -19; } }
+@keyframes gsPulse { to { opacity: 0.45; } }
+/* Manchas en la pantalla: solo la mancha recibe el dedo, el resto del rectángulo no. */
+.g-splat { position: fixed; z-index: 950; pointer-events: none; animation: splatIn 0.28s cubic-bezier(.2,1.6,.4,1) both; transition: opacity 0.25s, transform 0.25s; }
+.g-splat svg, .g-stain svg { display: block; width: 100%; overflow: visible; }
+.g-splat .g-blob { pointer-events: visiblePainted; cursor: pointer; opacity: 0.94; }
+.g-splat .g-drip { transform-origin: 50% 62px; animation: drip 3.8s ease-in both; }
+.g-splat--wiped { opacity: 0; transform: translateX(46px) scale(1.1, 0.8); }
+.g-splat--wiped .g-blob { pointer-events: none; }
+@keyframes splatIn { from { opacity: 0; scale: 0.25; } }
+@keyframes drip { from { transform: scaleY(0.15); } }
+.g-confetti { position: fixed; top: 0; z-index: 2000; width: 9px; height: 5px; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .g-splat, .g-splat .g-drip, .gs-line, .gs-ring { animation: none; } }
 .g-ghost { filter: drop-shadow(0 0 14px rgba(167,139,250,0.9)); }
 .ghost-svg { display: block; overflow: visible; }
 .ghost-svg .gs-shut, .ghost-chip--asleep .gs-open, .ghost-svg .gs-mouth { display: none; }
@@ -5176,7 +5200,7 @@ button.direction-indicator { padding: 0; font: inherit; font-size: 1.2rem; }
 .reveal-result .rr-ghost { color: #c4b5fd; font-weight: 700; }
 .ghost-chip .ghost-svg { width: 1.1em; }
 .player-card .ghost-chip { font-size: 1.35rem; margin: -5px 0; }
-.gesture-replies { position: fixed; z-index: 1000; transform: translate(-50%, -50%); display: flex; gap: 6px; width: max-content; }
+.gesture-replies { position: fixed; z-index: 1001; transform: translate(-50%, -50%); display: flex; gap: 6px; width: max-content; }
 .gesture-reply {
   position: relative; white-space: nowrap; cursor: pointer;
   min-height: 40px; padding: 6px 16px; border-radius: 20px; border: 2px solid #ffd58a;

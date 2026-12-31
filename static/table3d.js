@@ -1853,89 +1853,6 @@
       return true;
     }
 
-    // Dos ojos caen al lado de alguien y se quedan mirándolo.
-    // En un duelo cada par de ojos va junto a su dueño mirando al rival, y quien pierde pestañea.
-    stare(from, to, { avoid = [], onHit, duel = false, loses = false } = {}) {
-      const T = this.T, L = this.layout;
-      const target = to === null ? this.me : this.seats.get(to);
-      const source = from === null ? this.me : this.seats.get(from);
-      const fx = this.fxFailed || reduceMotion || !L || !target ? null : this._emojiLayer();
-      if (!fx) return false;
-      if (duel && !source) return false;
-      const at = target.group.position, size = L.die * (isCompact() ? 1.5 : 1.6);
-      const near = duel ? source : target;
-      const spot = this._landingSpot(near.group.position, near === this.me ? L.die : near.dieSize, size * 1.4, avoid);
-      const rest = this._above(spot, size * 0.4);
-      const start = (source ? source.group.position : new T.Vector3(0, 0, L.cz + L.rz)).clone().setY(L.die * 1.5);
-      const { ball, ink, glint } = this._ghostParts();
-      this.lidGeo ||= new T.LatheGeometry(Array.from({ length: 17 }, (_, i) =>
-        new T.Vector2(Math.max(0, Math.cos(i / 32 * Math.PI)), Math.sin(i / 32 * Math.PI))), 48);
-      this.eyeMats ||= {
-        white: new T.MeshPhongMaterial({ color: 0xffffff, shininess: 90, specular: 0x555555 }),
-        iris: new T.MeshPhongMaterial({ color: 0x2f7fd6, shininess: 60, specular: 0x222222 }),
-        iris2: new T.MeshPhongMaterial({ color: 0xc2703a, shininess: 60, specular: 0x222222 }),
-        lid: new T.MeshPhongMaterial({ color: 0xd99a6c, shininess: 20, specular: 0x111111, side: T.DoubleSide }),
-      };
-      const pair = new T.Group();
-      const eyes = [-1, 1].map((side) => {
-        const eye = new T.Group(), look = new T.Group();
-        const put = (mat, z, s, parent, x = 0, y = 0) => {
-          const m = new T.Mesh(ball, mat);
-          m.position.set(x, y, z);
-          m.scale.set(...s);
-          parent.add(m);
-          return m;
-        };
-        put(this.eyeMats.white, 0, [0.27, 0.31, 0.27], eye);
-        put(loses ? this.eyeMats.iris2 : this.eyeMats.iris, 0.2, [0.15, 0.17, 0.1], look);
-        put(ink, 0.255, [0.085, 0.1, 0.062], look);
-        put(glint, 0.3, [0.03, 0.035, 0.03], look, 0.035, 0.05);
-        // Media esfera que gira sobre el ojo: mirando atrás está abierto, al frente cerrado.
-        const lid = new T.Mesh(this.lidGeo, this.eyeMats.lid);
-        lid.scale.set(0.3, 0.335, 0.335);
-        eye.add(lid);
-        eye.add(look);
-        eye.position.x = side * 0.29;
-        pair.add(eye);
-        return { look, lid };
-      });
-      // Hacia dónde está su víctima, visto en pantalla.
-      const [sx, sy] = this._toPx(spot.x, 0, spot.z), [tx, ty] = this._toPx(at.x, 0, at.z);
-      const len = Math.hypot(tx - sx, ty - sy) || 1, gx = (tx - sx) / len, gy = (ty - sy) / len;
-      fx.scene.add(pair);
-      fx.live++;
-      fx.canvas.hidden = false;
-      const total = duel ? 3700 : 2700, FLY = 480;
-      let landed = false;
-      this._tween(total, 0, (p) => {
-        const ms = p * total, t = Math.min(1, ms / FLY), stay = ms - FLY;
-        pair.position.copy(start).lerp(rest, easeInOutQuad(t));
-        pair.position.y += L.die * 9 * t * (1 - t) * 0.6 + (stay > 0 ? Math.abs(Math.sin(Math.min(1, stay / 260) * Math.PI)) * size * 0.18 : 0);
-        pair.quaternion.copy(this.camera.quaternion);
-        if (t >= 1 && !landed) { landed = true; onHit?.(); }
-        const out = 1 - easeInOutQuad(Math.max(0, (ms - (total - 260)) / 260));
-        pair.scale.setScalar(size * Math.max(0.001, Math.min(1, 0.3 + t) * out));
-        // Mira al frente, pestañea y recién ahí clava la vista.
-        const lock = easeInOutQuad(Math.max(0, Math.min(1, (stay - 420) / 180)));
-        const blink = Math.max(0, 1 - Math.abs(stay - 400) / 110, duel ? 0 : 1 - Math.abs(stay - 1500) / 90);
-        const strain = duel ? Math.max(0, Math.min(1, (stay - 700) / 1500)) : 0, lost = loses && stay > 2250;
-        const squint = lost ? 0.55 + 0.45 * Math.abs(Math.cos((stay - 2250) / 85)) : lock * (duel ? 0.18 + strain * 0.12 * (1 + Math.sin(ms / 45)) : 0.3);
-        if (strain && !lost) pair.position.x += Math.sin(ms / 19) * strain * size * 0.025;
-        if (duel && !loses && stay > 2250) pair.scale.multiplyScalar(1.15);
-        for (const e of eyes) {
-          e.look.rotation.set(gy * 0.72 * lock, gx * 0.72 * lock, 0);
-          const shut = Math.max(blink, squint);
-          e.lid.visible = shut > 0.02;
-          e.look.visible = shut < 0.85; // el brillo asomaba por el párpado
-          e.lid.rotation.x = (shut - 0.5) * Math.PI;
-        }
-      }, () => {
-        fx.scene.remove(pair);
-        fx.live--;
-      }, 'fx');
-      return true;
-    }
-
     // ── Sentido de la ronda ──
     // Una flecha dorada da una vuelta sobre el paño. Va a ras: dados y cachos quedan por encima.
     showDirection(clockwise) {
@@ -2767,7 +2684,6 @@
     ghostFail() { if (this.isActive()) this._scene.ghostFail(); },
     knock(pid, opts) { return this.isActive() && this._scene.knock(pid, opts); },
     rattle(pid) { return this.isActive() && this._scene.rattle(pid); },
-    stare(from, to, opts) { return this.isActive() && this._scene.stare(from, to, opts); },
 
     table: null,
     setTable(table) {
