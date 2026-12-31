@@ -1,9 +1,9 @@
 starlette==1.11.2
-uvicorn==0.56.0
+uvicorn==0.58.0
 httptools==0.9.0
 uvloop==0.24.0
 websockets==17.4
 asyncpg==0.32.0
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 mutagen==1.48.1
-python-multipart==0.0.34
+python-multipart==0.0.37
