@@ -1686,6 +1686,27 @@
       });
     }
 
+    // Se destapa un fallo: toma aire, intenta el susto y sale disparado como un globo.
+    ghostFizzle(pid) {
+      const h = pid === null ? this.me : this.seats.get(pid);
+      if (reduceMotion || !h?.ghost) return false;
+      const size = h.ghost.size;
+      this._ghostAct(h, 2600, (g, t) => {
+        const up = easeOutCubic(Math.min(1, t / 0.3));
+        const leak = Math.min(1, Math.max(0, (t - 0.38) / 0.4));
+        const back = easeInOutQuad(Math.max(0, (t - 0.8) / 0.2));
+        const wild = Math.sin(leak * Math.PI);
+        g.grow = back ? 0.35 + 0.65 * back : (1 + 0.55 * up) * (1 - leak) + 0.35 * leak;
+        g.boo = t > 0.18 && t < 0.38 ? Math.sin((t - 0.18) / 0.2 * Math.PI) : 0;
+        g.x = Math.sin(leak * Math.PI * 7) * size * 0.8 * wild;
+        g.z = Math.cos(leak * Math.PI * 5) * size * 0.45 * wild;
+        g.y = size * 0.9 * wild;
+        g.roll = Math.sin(leak * Math.PI * 9) * 1.3 * wild + (leak >= 1 ? 1.5 * (1 - back) : 0);
+        g.spin = leak * Math.PI * 8 * (leak < 1) || 0.0001;
+      });
+      return true;
+    }
+
     // El fantasma de `from` vuela hasta `to`, lo asusta y vuelve. false: no se pudo (versión 2D).
     ghostScare(from, to, { onHit } = {}) {
       const h = from === null ? this.me : this.seats.get(from);
@@ -2687,6 +2708,7 @@
     celebrate(pid) { if (this.isActive()) this._scene.celebrate(pid); },
 
     // Gestos y fantasmas. Devuelven false si no se pueden ver aquí (se usa la versión 2D).
+    fizzle(pid) { return this.isActive() && this._scene.ghostFizzle(pid); },
     scare(from, to, opts) { return this.isActive() && this._scene.ghostScare(from, to, opts); },
     offer(key, emoji, from, to, opts) { return this.isActive() && this._scene.offer(key, emoji, from, to, opts); },
     meet(key, emoji, from, to, opts) { return this.isActive() && this._scene.meet(key, emoji, from, to, opts); },

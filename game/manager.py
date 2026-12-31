@@ -186,6 +186,7 @@ class GameManager:
                 "best_streaks": dict(game.best_streaks),
                 "ghost_failures": dict(game.ghost_failures),
                 "ghost_cooldown": dict(game.ghost_cooldown),
+                "ghost_round_fails": list(game.ghost_round_fails),
                 "initial_total_dice": game.initial_total_dice,
                 "obligado": game.obligado.to_dict() if game.obligado else None,
                 "obligado_used": list(game.obligado_used),
@@ -242,6 +243,7 @@ class GameManager:
             best_streaks=dict(gd.get("best_streaks", {})),
             ghost_failures=dict(gd.get("ghost_failures", {})),
             ghost_cooldown=dict(gd.get("ghost_cooldown", {})),
+            ghost_round_fails=list(gd.get("ghost_round_fails", [])),
             initial_total_dice=gd.get("initial_total_dice", 0),
             obligado=ObligadoState.from_dict(gd.get("obligado")),
             obligado_used=set(gd.get("obligado_used", [])),
@@ -706,7 +708,7 @@ class GameManager:
                 if game.rules.allow_ghost_gavilan:
                     for pid, pl in game.players.items():
                         if pl.dice_count <= 0:
-                            reconnect_players[pid]["ghost_cooldown"] = game.ghost_cooldown_for(pid)
+                            reconnect_players[pid]["ghost_cooldown"] = game.public_ghost_cooldown(pid)
                 await self._send(room_id, reconnect_id, {
                     "type": "your_dice",
                     **self._dice_view(game, reconnect_id),
@@ -1353,7 +1355,7 @@ class GameManager:
 
         result = action.resolve()
 
-        # Gavilán fantasma fallido: nadie se entera
+        # Gavilán fantasma fallido: nadie se entera hasta que termina la ronda
         if result.is_ghost:
             if isinstance(result, DudoPasoResult):
                 challenger_won = not result.paso_valid
@@ -1421,6 +1423,7 @@ class GameManager:
                 "all_dice": game.all_dice_reveal(),
                 "reveal_seconds": self._reveal_seconds(game),
                 "ghost_revival": result.is_ghost,
+                "ghost_fails": list(game.ghost_round_fails),
             }
             await self._broadcast(room_id, reveal_payload)
         else:
@@ -1438,6 +1441,7 @@ class GameManager:
                 "all_dice": game.all_dice_reveal(),
                 "reveal_seconds": self._reveal_seconds(game),
                 "ghost_revival": result.is_ghost,
+                "ghost_fails": list(game.ghost_round_fails),
             }
             await self._broadcast(room_id, reveal_payload)
 
@@ -1462,7 +1466,7 @@ class GameManager:
 
         result = action.resolve()
 
-        # Gavilán fantasma fallido: nadie se entera
+        # Gavilán fantasma fallido: nadie se entera hasta que termina la ronda
         if result.is_ghost and not result.exact:
             game.record_ghost_failure(player_id)
             await self._send(room_id, player_id, {
@@ -1518,6 +1522,7 @@ class GameManager:
             "all_dice": game.all_dice_reveal(),
             "reveal_seconds": self._reveal_seconds(game),
             "ghost_revival": result.is_ghost,
+            "ghost_fails": list(game.ghost_round_fails),
         }
         await self._broadcast(room_id, calzo_payload)
         bot_engine.notify_reveal(game, calzo_payload)
@@ -1731,6 +1736,7 @@ class GameManager:
         game.best_streaks = {}
         game.ghost_failures = {}
         game.ghost_cooldown = {}
+        game.ghost_round_fails = []
         game.obligado = None
         game.obligado_used = set()
         game.fast_forward = False
@@ -1871,6 +1877,7 @@ class GameManager:
         for p in game.players.values():
             p.selected_bid = None
         game.tick_ghost_cooldowns()
+        game.ghost_round_fails = []
         game.roll_all_dice()
         game.set_current_player(first_player_id)
         game.round_first_player = first_player_id
@@ -2035,6 +2042,7 @@ class GameManager:
         game.best_streaks = {}
         game.ghost_failures = {}
         game.ghost_cooldown = {}
+        game.ghost_round_fails = []
         game.obligado = None
         game.obligado_used = set()
         game.reset_match_stats()
@@ -2353,7 +2361,7 @@ class GameManager:
         if game.rules.allow_ghost_gavilan:
             for pid, pl in game.players.items():
                 if pl.dice_count <= 0:
-                    players_dict[pid]["ghost_cooldown"] = game.ghost_cooldown_for(pid)
+                    players_dict[pid]["ghost_cooldown"] = game.public_ghost_cooldown(pid)
         return {
             "phase": game.phase,
             "players": players_dict,
@@ -2413,7 +2421,7 @@ class GameManager:
         if game.rules.allow_ghost_gavilan:
             for pid, pl in game.players.items():
                 if pl.dice_count <= 0:
-                    players_dict[pid]["ghost_cooldown"] = game.ghost_cooldown_for(pid)
+                    players_dict[pid]["ghost_cooldown"] = game.public_ghost_cooldown(pid)
         for pid, player in game.players.items():
             if player.connected:
                 payload = {

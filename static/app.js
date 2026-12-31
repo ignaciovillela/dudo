@@ -2076,7 +2076,7 @@ function onGhostFailed(msg) {
   // Se desinfla un momento. Solo yo lo veo.
   document.querySelector('#self-card .ghost-chip')?.animate?.({ scale: ['1', '1.25 0.55', '0.7 1.2', '1'], rotate: ['0deg', '-14deg', '12deg', '0deg'] }, { duration: 900, easing: 'ease-out' });
   syncTable3D();
-  showToast('👻 Gavilán fantasma falló — nadie se dio cuenta', true);
+  showToast('👻 Fallaste: nadie se entera hasta que termine la ronda', true);
 }
 
 function onConnected(msg) {
@@ -2771,6 +2771,8 @@ function onReveal(msg) {
     const victim = msg.loser_id && msg.loser_id !== msg.challenger_id ? msg.loser_id : msg.bid?.player_id || msg.passer_id;
     if (victim) showScare(msg.challenger_id, victim);
   }
+  // Los gavilanes fantasma fallidos eran secretos: se destapan junto con los dados.
+  (msg.ghost_fails || []).forEach((f, i) => setTimeout(() => showGhostFizzle(f.player_id), 900 + i * 500));
   // Guardar dados revelados para mostrarlos en la mesa
   S.revealDice    = msg.all_dice || {};
   S.revealBidFace = (msg.action === 'paso') ? null : (msg.bid?.face ?? null);
@@ -2872,6 +2874,10 @@ function onReveal(msg) {
 
   if (msg.ghost_revival) {
     log(`👻 ¡${msg.challenger_name} revivió con Gavilán Fantasma!`, 'win');
+  }
+
+  for (const f of msg.ghost_fails || []) {
+    log(`👻 ${f.player_id === S.playerId ? 'Fallaste' : `${f.name} falló`} un Gavilán Fantasma`, 'lose');
   }
 
   if (resultClass === 'win') playSfx('win');
@@ -4119,6 +4125,13 @@ function showScare(fromId, targetId) {
   if (!playGesture('scare', [seatOf(fromId), seatOf(targetId)], [cardOf(fromId), cardOf(targetId)], { onHit })) onHit();
 }
 
+// El gavilán fantasma fallido: se infla, intenta asustar y se desinfla.
+function showGhostFizzle(pid) {
+  if (S.phase === 'lobby') return;
+  playSfxFor('boo', pid);
+  playGesture('fizzle', [seatOf(pid)], [cardOf(pid)]);
+}
+
 // Los que se responden devolviéndolos: qué se dibuja, qué dice el botón y qué queda en el registro.
 const REPLY_GESTURES = {
   stare: { icon: '👀', answer: 'Sostener la mirada', offered: 'te mira fijo' },
@@ -4835,10 +4848,12 @@ function renderRevealResult(msg, odds = '') {
     div.textContent = text;
     return div;
   };
+  const fails = (msg.ghost_fails || []).map((f) => (f.player_id === me ? 'tú' : nameOf(f.player_id, f.name)));
   el.className = 'reveal-result';
   el.replaceChildren(
     line('rr-what', what),
     ...effects.map(e => line(`rr-effect${e.tone ? ` rr-${e.tone}` : ''}`, e.text)),
+    ...(fails.length ? [line('rr-ghost', `👻 Gavilán fantasma fallido: ${fails.join(', ')}`)] : []),
     ...(odds ? [line('rr-odds', odds)] : []),
   );
 }
