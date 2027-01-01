@@ -5183,6 +5183,16 @@ button.direction-indicator { padding: 0; font: inherit; font-size: 1.2rem; }
 .g-splat--wiped .g-blob { pointer-events: none; }
 @keyframes splatIn { from { opacity: 0; scale: 0.25; } }
 @keyframes drip { from { transform: scaleY(0.15); } }
+.g-umbrella { filter: drop-shadow(0 5px 8px rgba(0,0,0,0.55)); }
+.g-umbrella svg { display: block; width: 100%; }
+.g-crystal { white-space: nowrap; padding: 2px 9px; border-radius: 12px; background: #2a2150; border: 2px solid #a78bfa; color: #ede9fe; font: 700 0.82rem/1.3 Inter, sans-serif; }
+.g-crystal--won { background: #14532d; border-color: #7ee2a8; color: #dcfce7; }
+.ghost-bet { width: 100%; max-width: 420px; margin: 4px auto; text-align: center; }
+.ghost-bet-title { margin: 0 0 6px; font: 700 0.88rem/1.3 Inter, sans-serif; color: #c4b5fd; }
+.ghost-bet-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.ghost-bet-btn { min-height: 38px; padding: 6px 12px; border-radius: 10px; border: 1px solid rgba(167,139,250,0.55); background: rgba(139,92,246,0.18); color: #ede9fe; font: 600 0.85rem Inter, sans-serif; cursor: pointer; }
+.ghost-bet-btn:disabled { opacity: 0.45; cursor: default; }
+.ghost-bet-btn.is-chosen { opacity: 1; background: #6d4fd8; border-color: #ddd6fe; }
 .g-confetti { position: fixed; top: 0; z-index: 2000; width: 9px; height: 5px; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .g-splat, .g-splat .g-drip, .gs-line, .gs-ring { animation: none; } }
 .g-ghost { filter: drop-shadow(0 0 14px rgba(167,139,250,0.9)); }

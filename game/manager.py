@@ -55,6 +55,9 @@ _REPLY_GESTURES = frozenset({"stare", "toast", "five", "rps"})
 _RPS_BEATS = {"rock": "scissors", "paper": "rock", "scissors": "paper"}
 _REPLY_WINDOW = 9.0  # segundos para responder
 _GESTURE_COOLDOWN = 2.5  # segundos entre gestos de una misma persona
+# Los que ensucian la pantalla vuelan más lento y se pueden tapar con el paraguas.
+_SPLATTY = frozenset({"🍅", "🥚", "💩"})
+_UMBRELLA_WINDOW = 2.2  # segundos desde el lanzamiento
 _PLAY_MESSAGES = frozenset({"bid", "paso", "dudo", "calzo", "direction"})
 
 # ---------------------------------------------------------------------------
@@ -106,6 +109,7 @@ class GameManager:
         self.gesture_tasks: set[asyncio.Task] = set()
         # (sala, quien ofrece, a quién, gesto) → hasta cuándo se puede responder
         self.gesture_offers: dict[tuple, float] = {}
+        self.incoming: dict[tuple, tuple] = {}  # (sala, víctima) → (quién tiró, qué, hasta cuándo se tapa)
         self.rps_choices: dict[tuple, str] = {}  # elección de quien retó: secreta hasta que responden
         self.turn_timeout_tasks: dict[str, asyncio.Task] = {}
         self.disconnect_resolution_tasks: dict[tuple[str, str], asyncio.Task] = {}
@@ -480,7 +484,7 @@ class GameManager:
             if player and player.is_bot:
                 return
 
-        _spectator_allowed = {"join", "emoji", "quick_chat", "audio_clip", "become_player"}
+        _spectator_allowed = {"join", "emoji", "quick_chat", "audio_clip", "become_player", "ghost_bet"}
         if player_id in game.spectators and game.phase == "lobby" and self._host_id(room_id, game) == player_id:
             _spectator_allowed |= {"set_rules", "kick_player", "add_bot", "remove_bot", "start"}
         if player_id in game.spectators and msg_type not in _spectator_allowed:
@@ -515,6 +519,8 @@ class GameManager:
             "calzo":     self._h_calzo,
             "obligado_mode": self._h_obligado_mode,
             "emoji":     self._h_emoji,
+            "umbrella":  self._h_umbrella,
+            "ghost_bet": self._h_ghost_bet,
             "gesture":   self._h_gesture,
             "quick_chat": self._h_quick_chat,
             "audio_clip": self._h_audio_clip,
@@ -1427,6 +1433,7 @@ class GameManager:
                 "reveal_seconds": self._reveal_seconds(game),
                 "ghost_revival": result.is_ghost,
                 "ghost_fails": list(game.ghost_round_fails),
+                "bets": self._settle_bets(game, result.loser_id),
             }
             await self._broadcast(room_id, reveal_payload)
         else:
@@ -1445,6 +1452,7 @@ class GameManager:
                 "reveal_seconds": self._reveal_seconds(game),
                 "ghost_revival": result.is_ghost,
                 "ghost_fails": list(game.ghost_round_fails),
+                "bets": self._settle_bets(game, result.loser_id),
             }
             await self._broadcast(room_id, reveal_payload)
 
@@ -1526,6 +1534,7 @@ class GameManager:
             "reveal_seconds": self._reveal_seconds(game),
             "ghost_revival": result.is_ghost,
             "ghost_fails": list(game.ghost_round_fails),
+            "bets": self._settle_bets(game, result.loser_id),
         }
         await self._broadcast(room_id, calzo_payload)
         bot_engine.notify_reveal(game, calzo_payload)
@@ -1559,6 +1568,61 @@ class GameManager:
             "target_id": target_id,
             "emoji": emoji,
         })
+        target = game.players.get(target_id)
+        if emoji in _SPLATTY and target and target_id != player_id:
+            self.incoming[(room_id, target_id)] = (player_id, emoji, time.monotonic() + _UMBRELLA_WINDOW)
+            if target.is_bot and random.random() < 0.3:
+                self._umbrella_later(room_id, game, target_id)
+
+    def _umbrella_later(self, room_id: str, game: Game, bot_id: str):
+        async def _runner():
+            await asyncio.sleep(random.uniform(0.5, 0.9))
+            if self.games.get(room_id) is game:
+                await self._h_umbrella(room_id, bot_id, game, {})
+
+        task = asyncio.create_task(_runner())
+        self.gesture_tasks.add(task)
+        task.add_done_callback(self.gesture_tasks.discard)
+
+    async def _h_umbrella(self, room_id, player_id, game, msg):
+        """Tapa lo que viene volando y lo devuelve. Uno por ronda."""
+        pending = self.incoming.pop((room_id, player_id), None)
+        if not pending or player_id not in game.players or player_id in game.umbrella_used:
+            return
+        from_id, emoji, until = pending
+        if time.monotonic() > until:
+            return
+        game.umbrella_used.add(player_id)
+        await self._broadcast(room_id, {"type": "umbrella", "by_id": player_id, "from_id": from_id, "emoji": emoji})
+
+    async def _h_ghost_bet(self, room_id, player_id, game, msg):
+        """Quien ya no juega adivina quién pierde la ronda. Es secreto hasta destapar."""
+        player = game.players.get(player_id)
+        out = player_id in game.spectators or (player is not None and player.dice_count <= 0)
+        target_id = msg.get("target_id")
+        if game.phase != "playing" or not out or not isinstance(target_id, str):
+            return
+        if target_id not in game.active_players():
+            return
+        # La primera elección vale: repetir solo la recuerda.
+        chosen = game.round_bets.setdefault(player_id, target_id)
+        await self._send(room_id, player_id, {"type": "ghost_bet_ok", "target_id": chosen})
+
+    @staticmethod
+    def _settle_bets(game: Game, loser_id: str | None) -> list:
+        results = []
+        for pid, target_id in game.round_bets.items():
+            player = game.players.get(pid)
+            name = player.name if player else game.spectators.get(pid)
+            if name is None:
+                continue
+            score = game.bet_scores.setdefault(pid, [0, 0])
+            hit = target_id == loser_id
+            score[0] += hit
+            score[1] += 1
+            results.append({"id": pid, "name": name, "target_id": target_id, "hit": hit, "hits": score[0], "total": score[1]})
+        game.round_bets = {}
+        return results
 
     async def _h_gesture(self, room_id, player_id, game, msg):
         """Gesto sobre la mesa. Devolver el mismo gesto a quien lo hizo es responderle."""
@@ -1755,7 +1819,10 @@ class GameManager:
         game.best_streaks = {}
         game.ghost_failures = {}
         game.ghost_cooldown = {}
+        game.bet_scores = {}
         game.ghost_round_fails = []
+        game.umbrella_used = set()
+        game.round_bets = {}
         game.obligado = None
         game.obligado_used = set()
         game.fast_forward = False
@@ -1897,9 +1964,15 @@ class GameManager:
             p.selected_bid = None
         game.tick_ghost_cooldowns()
         game.ghost_round_fails = []
+        game.umbrella_used = set()
+        game.round_bets = {}
         game.roll_all_dice()
         game.set_current_player(first_player_id)
         game.round_first_player = first_player_id
+        # Los bots eliminados también apuestan, al azar.
+        for p in game.players.values():
+            if p.is_bot and p.dice_count <= 0 and game.active_players():
+                game.round_bets[p.id] = random.choice(list(game.active_players()))
         game.next_first_player = ""
         game.obligado = None
         if game.next_obligador in game.players:
@@ -2061,7 +2134,10 @@ class GameManager:
         game.best_streaks = {}
         game.ghost_failures = {}
         game.ghost_cooldown = {}
+        game.bet_scores = {}
         game.ghost_round_fails = []
+        game.umbrella_used = set()
+        game.round_bets = {}
         game.obligado = None
         game.obligado_used = set()
         game.reset_match_stats()

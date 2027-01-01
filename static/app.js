@@ -2048,6 +2048,8 @@ function handleMsg(msg) {
     kicked:             onKicked,
     error:              onError,
     emoji_thrown:       onEmojiThrown,
+    umbrella:           onUmbrella,
+    ghost_bet_ok:       onGhostBetOk,
     gesture:            onGesture,
     quick_chat:         onQuickChat,
     audio_clip:         onAudioClip,
@@ -2773,6 +2775,9 @@ function onReveal(msg) {
   }
   // Los gavilanes fantasma fallidos eran secretos: se destapan junto con los dados.
   (msg.ghost_fails || []).forEach((f, i) => setTimeout(() => showGhostFizzle(f.player_id), 900 + i * 500));
+  // Después de los dados, para que las fichas caigan en las tarjetas ya redibujadas.
+  if (msg.bets?.length) setTimeout(() => showBets(msg.bets), 700);
+  document.getElementById('ghost-bet')?.remove();
   // Guardar dados revelados para mostrarlos en la mesa
   S.revealDice    = msg.all_dice || {};
   S.revealBidFace = (msg.action === 'paso') ? null : (msg.bid?.face ?? null);
@@ -4317,20 +4322,123 @@ function makeGhostChip(state) {
   return el;
 }
 
+// Los que ensucian la pantalla: vuelan lento y dan tiempo de abrir el paraguas.
+const SPLATTY = ['🍅', '🥚', '💩'];
+const LOB_MS = 1500;
+const _incoming = new Map(); // «quien>a quien» → lanzamiento en el aire
+let _umbrellaRound = -1;
+
 function onEmojiThrown(msg) {
+  const { from_id: from, target_id: target, emoji, rebound = false } = msg;
+  const lob = SPLATTY.includes(emoji) && !rebound;
+  const flying = { blocked: false };
+  const meNow = target === S.playerId;
+  if (lob) _incoming.set(`${from}>${target}`, flying);
   // El sonido va con el golpe, no con el lanzamiento.
   const onHit = () => {
-    triggerHitEffect(msg.target_id);
-    if (msg.target_id === S.playerId) {
-      playSfxFor('emojiHit', msg.from_id);
-      showEmojiReturn(msg.from_id, msg.emoji);
-      window.Gestures2D?.splat(msg.emoji);
+    if (lob) _incoming.delete(`${from}>${target}`);
+    if (flying.blocked) {
+      playSfxFor('knock', target);
+      onEmojiThrown({ from_id: target, target_id: from, emoji, rebound: true });
+      return;
+    }
+    triggerHitEffect(target);
+    if (meNow) {
+      playSfxFor('emojiHit', from);
+      showEmojiReturn(from, emoji);
+      window.Gestures2D?.splat(emoji);
     } else {
-      window.Gestures2D?.stain(cardOf(msg.target_id), msg.emoji);
+      window.Gestures2D?.stain(cardOf(target), emoji);
     }
   };
-  if (window.Table3D?.throwEmoji(seatOf(msg.from_id), seatOf(msg.target_id), msg.emoji, { avoid: tableAvoid(), onHit })) return;
-  animateEmojiThrow(msg.from_id, msg.target_id, msg.emoji, onHit);
+  if (lob && meNow && !S.isSpectator && from !== S.playerId && _umbrellaRound !== S.roundNum) showUmbrellaButton(from, emoji);
+  const opts = { avoid: tableAvoid(), onHit, flight: lob ? LOB_MS : undefined, blocked: () => flying.blocked };
+  if (window.Table3D?.throwEmoji(seatOf(from), seatOf(target), emoji, opts)) return;
+  animateEmojiThrow(from, target, emoji, onHit, opts);
+}
+
+// El botón dura un poco menos que el vuelo: si se ve, todavía alcanza.
+function showUmbrellaButton(fromId, emoji) {
+  showReplyButtons(fromId, [{ icon: '☂️', text: '¡Paraguas!', title: `Tapar ${emoji} con el paraguas (uno por ronda)`,
+    onPick: () => send({ type: 'umbrella' }) }], LOB_MS - 200);
+  const box = document.getElementById('gesture-reply');
+  if (box) box.dataset.emoji = emoji;
+}
+
+function onUmbrella(msg) {
+  const { by_id: by, from_id: from } = msg;
+  const flying = _incoming.get(`${from}>${by}`);
+  if (flying) flying.blocked = true;
+  const mine = !S.isSpectator && by === S.playerId;
+  if (mine) { _umbrellaRound = S.roundNum; hideGestureReply(); }
+  if (!window.Table3D?.umbrella(seatOf(by))) window.Gestures2D?.umbrella(cardOf(by));
+  log(`☂️ ${mine ? 'Abriste el paraguas' : `${S.players[by]?.name || 'Alguien'} abrió el paraguas`}`, 'chat');
+}
+
+// ── Apuestas de quien ya no juega ──
+let _bet = { round: -1, target: null };
+
+function renderGhostBet() {
+  let box = document.getElementById('ghost-bet');
+  const out = S.isSpectator || (S.players[S.playerId]?.dice_count ?? 1) <= 0;
+  const home = S.isSpectator ? document.getElementById('bid-panel') : document.getElementById('eliminated-panel');
+  if (!out || S.phase !== 'playing' || !home) { box?.remove(); return; }
+  const alive = (S.playerOrder || []).filter((pid) => S.players[pid]?.dice_count > 0);
+  const chosen = _bet.round === S.roundNum ? _bet.target : null;
+  const key = `${S.roundNum}:${chosen}:${alive.join()}`;
+  if (box?.dataset.key === key && box.parentElement === home) return;
+  box?.remove();
+  box = document.createElement('div');
+  box.id = 'ghost-bet';
+  box.className = 'ghost-bet';
+  box.dataset.key = key;
+  const title = document.createElement('p');
+  title.className = 'ghost-bet-title';
+  title.textContent = chosen ? `🔮 Apostaste: pierde ${S.players[chosen]?.name}` : '🔮 ¿Quién pierde esta ronda?';
+  const row = document.createElement('div');
+  row.className = 'ghost-bet-row';
+  for (const pid of alive) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ghost-bet-btn';
+    btn.textContent = S.players[pid].name;
+    btn.disabled = !!chosen;
+    btn.classList.toggle('is-chosen', pid === chosen);
+    btn.addEventListener('click', () => send({ type: 'ghost_bet', target_id: pid }));
+    row.appendChild(btn);
+  }
+  box.append(title, row);
+  // Debajo del gavilán fantasma, que corre contra el reloj; el espectador lo ve antes de las frases.
+  if (S.isSpectator) home.insertBefore(box, document.getElementById('spectator-phrases'));
+  else home.appendChild(box);
+}
+
+function onGhostBetOk(msg) {
+  _bet = { round: S.roundNum, target: msg.target_id };
+  renderGhostBet();
+}
+
+// Al destapar: cuántos apostaron por cada uno y quién acertó.
+function showBets(bets) {
+  const me = S.playerId;
+  const by = new Map();
+  for (const b of bets) by.set(b.target_id, [...(by.get(b.target_id) || []), b]);
+  for (const [pid, list] of by) {
+    window.Gestures2D?.crystal(cardOf(pid), `🔮 ${list.length}${list[0].hit ? ' ✓' : ''}`, list[0].hit);
+  }
+  for (const b of bets) {
+    const who = b.id === me ? 'Tú' : b.name;
+    log(`🔮 ${who}: ${b.hit ? (b.id === me ? 'acertaste' : 'acertó') : (b.id === me ? 'fallaste' : 'falló')} (${b.hits} de ${b.total})`, b.hit ? 'win' : 'chat');
+  }
+}
+
+function betLine(bets) {
+  const mine = bets.find((b) => b.id === S.playerId);
+  const others = bets.filter((b) => b.hit && b !== mine).map((b) => b.name);
+  if (mine) {
+    return `🔮 ${mine.hit ? '¡Acertaste tu apuesta!' : 'Fallaste tu apuesta'} (${mine.hits} de ${mine.total})${others.length ? ` · también ${others.join(', ')}` : ''}`;
+  }
+  return others.length ? `🔮 Acertaron la apuesta: ${others.join(', ')}` : '🔮 Nadie acertó la apuesta';
 }
 
 /**
@@ -4662,7 +4770,7 @@ function resetEmojiPopup() {
  * Anima un emoji con trayectoria parabólica hacia el receptor,
  * luego cae al "piso" (bottom del viewport) y da un bote con dirección dinámica.
  */
-function animateEmojiThrow(fromId, targetId, emoji, onHit) {
+function animateEmojiThrow(fromId, targetId, emoji, onHit, { flight = 700, blocked } = {}) {
   const getCardCenter = pid => visibleCenter(pid === S.playerId && !S.isSpectator
     ? document.getElementById('self-card')
     : document.querySelector(`.player-card[data-pid="${pid}"]`));
@@ -4696,7 +4804,7 @@ function animateEmojiThrow(fromId, targetId, emoji, onHit) {
   document.body.appendChild(el);
 
   // ── Fase 1: vuelo parabólico (Bézier cuadrática) ─────────────────────────
-  const FLIGHT_MS = 700;
+  const FLIGHT_MS = flight;
   let startTs = null;
 
   function bézier(t, p0, p1, p2) {
@@ -4729,7 +4837,8 @@ function animateEmojiThrow(fromId, targetId, emoji, onHit) {
     if (t < 1) {
       requestAnimationFrame(flyFrame);
     } else {
-      // Impacto sobre el receptor
+      // Impacto sobre el receptor. Si abrió el paraguas, aquí se acaba este y sale el rebote.
+      if (blocked?.()) { el.remove(); onHit(); return; }
       onHit();
       // Pausa en el punto de impacto para que se vea bien, luego fase 2
       setTimeout(() => bounceFall(el, x1, y1, totalRot), 100);
@@ -4925,6 +5034,7 @@ function renderRevealResult(msg, odds = '') {
     line('rr-what', what),
     ...effects.map(e => line(`rr-effect${e.tone ? ` rr-${e.tone}` : ''}`, e.text)),
     ...(fails.length ? [line('rr-ghost', `👻 Gavilán fantasma fallido: ${fails.join(', ')}`)] : []),
+    ...(msg.bets?.length ? [line('rr-ghost', betLine(msg.bets))] : []),
     ...(odds ? [line('rr-odds', odds)] : []),
   );
 }
@@ -5370,6 +5480,7 @@ function buildLastMove(move) {
 }
 
 function renderOtherPlayers() {
+  renderGhostBet();
   const container = document.getElementById('other-players');
   // Las cartas se rehacen en cada turno: conservar los globos de chat que siguen vigentes.
   const bubbles = new Map([...container.querySelectorAll('.qc-bubble')]
@@ -5680,6 +5791,7 @@ function turnHint({ isMyTurn, canDudo, canCalzo }) {
 }
 
 function updateControls() {
+  renderGhostBet();
   if (S.isSpectator) {
     hideControls();
     // Ocultar bid builder y botones de acción — el espectador no juega
@@ -7170,7 +7282,7 @@ if (window.Table3D) {
     document.querySelector('.game-table')?.classList.toggle('table-3d', active);
     document.body.classList.toggle('table-3d-on', active);
     updateTable3DButton();
-    if (active) window.Table3D.warmEmojis([...THROWABLE_EMOJIS.map(e => e.emoji), '✊', '✋', '🍺', '🍀', '✨']);
+    if (active) window.Table3D.warmEmojis([...THROWABLE_EMOJIS.map(e => e.emoji), '✊', '✋', '🍺', '🍀', '✨', '☂️']);
     if (S.phase === 'playing' || S.phase === 'reveal') {
       positionPlayers();
       syncTable3D();

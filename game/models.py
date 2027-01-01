@@ -213,6 +213,9 @@ class Game:
     ghost_failures: dict = field(default_factory=dict)  # pid → fallos fantasma acumulados
     ghost_cooldown: dict = field(default_factory=dict)   # pid → rondas restantes de espera fantasma
     ghost_round_fails: list = field(default_factory=list)  # fallos fantasma aún secretos de esta ronda
+    umbrella_used: set = field(default_factory=set)  # quién ya abrió el paraguas esta ronda
+    round_bets: dict = field(default_factory=dict)   # apostador fuera de juego → quién cree que pierde
+    bet_scores: dict = field(default_factory=dict)   # apostador → [aciertos, apuestas] en la partida
     initial_total_dice: int = 0  # suma de dados al empezar la partida (para ratio fantasma)
     obligado: Optional[ObligadoState] = None  # ronda de obligado en curso
     obligado_used: set = field(default_factory=set)  # jugadores que ya obligaron
