@@ -118,3 +118,32 @@ def test_rock_paper_scissors_needs_a_valid_choice(manager):  # noqa: F811
     send(manager, "b", kind="rps", target_id="c", choice="lagarto")
     send(manager, "b", kind="rps", target_id="c")
     assert not ws["c"].of_type("gesture")
+
+
+def test_umbrella_returns_a_tomato_once_per_round(manager):  # noqa: F811
+    game, ws = table(manager)
+    for _ in range(2):
+        run(manager.handle_message("test", "b", {"type": "emoji", "target_id": "c", "emoji": "🍅"}))
+        run(manager.handle_message("test", "c", {"type": "umbrella"}))
+    assert [(m["by_id"], m["from_id"]) for m in ws["b"].of_type("umbrella")] == [("c", "b")]
+
+
+def test_umbrella_needs_something_in_the_air(manager):  # noqa: F811
+    _, ws = table(manager)
+    run(manager.handle_message("test", "c", {"type": "umbrella"}))
+    run(manager.handle_message("test", "b", {"type": "emoji", "target_id": "c", "emoji": "👍"}))
+    run(manager.handle_message("test", "c", {"type": "umbrella"}))
+    assert not ws["b"].of_type("umbrella")
+
+
+def test_only_who_is_out_bets_and_the_first_pick_counts(manager):  # noqa: F811
+    game, ws = table(manager)
+    run(manager.handle_message("test", "b", {"type": "ghost_bet", "target_id": "c"}))
+    for target in ("c", "b"):
+        run(manager.handle_message("test", "yo", {"type": "ghost_bet", "target_id": target}))
+    assert game.round_bets == {"yo": "c"}
+    assert [m["target_id"] for m in ws["yo"].of_type("ghost_bet_ok")] == ["c", "c"]
+    assert not ws["b"].of_type("ghost_bet_ok")
+    result = manager._settle_bets(game, "c")
+    assert [(r["id"], r["hit"], r["hits"], r["total"]) for r in result] == [("yo", True, 1, 1)]
+    assert game.round_bets == {}

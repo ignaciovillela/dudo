@@ -2338,6 +2338,30 @@
       return true;
     }
 
+    // Paraguas inflado que se abre encima de quien lo usa.
+    umbrella(pid) {
+      const L = this.layout, seat = pid === null ? this.me : this.seats.get(pid);
+      const fx = this.fxFailed || reduceMotion || !L || !seat ? null : this._emojiLayer();
+      if (!fx) return false;
+      const die = pid === null ? L.die : seat.dieSize, size = L.die * 2.3, mesh = this._emojiMesh('☂️');
+      const at = seat.group.position.clone().setY(die * 2.6);
+      if (pid === null) at.z = L.myZ;
+      fx.scene.add(mesh);
+      fx.live++;
+      fx.canvas.hidden = false;
+      this._tween(1900, 0, (t) => {
+        const ms = t * 1900, open = easeOutCubic(Math.min(1, ms / 200));
+        mesh.position.copy(at);
+        mesh.position.y -= Math.sin(Math.max(0, Math.min(1, (ms - 1500) / 300)) * Math.PI) * die * 0.4;
+        mesh.quaternion.copy(this.camera.quaternion);
+        mesh.scale.setScalar(size * Math.max(0.001, open * Math.min(1, (1 - t) * 6)));
+      }, () => {
+        fx.scene.remove(mesh);
+        fx.live--;
+      }, 'fx');
+      return true;
+    }
+
     // Cachipún: tres sacudidas con el puño y las dos manos se abren a la vez.
     rps(key, from, to, { hands, winner, avoid = [], onHit } = {}) {
       const T = this.T, L = this.layout;
@@ -2413,7 +2437,7 @@
     }
 
     // `from` y `to`: id del jugador, null para mí, undefined para quien no está en la mesa.
-    throwEmoji(from, to, emoji, { avoid = [], onHit } = {}) {
+    throwEmoji(from, to, emoji, { avoid = [], onHit, flight, blocked } = {}) {
       const T = this.T, L = this.layout;
       const target = to === null ? null : this.seats.get(to);
       if (reduceMotion || !L || target === undefined || (to === null && !this.myDice.length && !this.me?.ghost)) return false;
@@ -2456,7 +2480,7 @@
       const arc = Math.max(L.die * 2.5, Math.min(L.die * 6, start.distanceTo(hit) * 0.42));
       const spin = new T.Quaternion();
       const style = { bounce: 0.3, splat: 0, ...THROW_STYLE[emoji] };
-      const { fly, hop, settle, rest, out } = { ...THROW_MS, ...style };
+      const { fly, hop, settle, rest, out } = { ...THROW_MS, ...style, ...(flight && { fly: flight }) };
       const total = fly + hop + settle + rest + out;
       let struck = false;
 
@@ -2470,6 +2494,12 @@
           body.quaternion.copy(facing).premultiply(spin.setFromAxisAngle(flyAxis, -(1 - t) * turns));
           scale = Math.min(1, 0.25 + t * 5);
         } else {
+          // Chocó con el paraguas: desaparece aquí y vuelve como otro lanzamiento.
+          if (!struck && blocked?.()) {
+            struck = true;
+            body.visible = false;
+            onHit?.();
+          }
           if (!struck) {
             struck = true;
             this._jolt(target, hopAxis);
@@ -2679,6 +2709,7 @@
     scare(from, to, opts) { return this.isActive() && this._scene.ghostScare(from, to, opts); },
     offer(key, emoji, from, to, opts) { return this.isActive() && this._scene.offer(key, emoji, from, to, opts); },
     meet(key, emoji, from, to, opts) { return this.isActive() && this._scene.meet(key, emoji, from, to, opts); },
+    umbrella(pid) { return this.isActive() && this._scene.umbrella(pid); },
     rps(key, from, to, opts) { return this.isActive() && this._scene.rps(key, from, to, opts); },
     luck(pid) { return this.isActive() && this._scene.luck(pid); },
     ghostFail() { if (this.isActive()) this._scene.ghostFail(); },

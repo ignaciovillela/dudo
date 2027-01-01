@@ -421,6 +421,30 @@
       return true;
     },
 
+    // Paraguas que se abre sobre una tarjeta y aguanta el golpe.
+    umbrella(card) {
+      const r = card?.getBoundingClientRect();
+      if (!r?.width) return false;
+      const size = compact() ? 62 : 84, at = center(r);
+      const el = put('g-umbrella', `<svg viewBox="0 0 100 96" aria-hidden="true"><path d="M50 54V82q0 10-9 10t-9-9" fill="none" stroke="#e8d5b0" stroke-width="6" stroke-linecap="round"/>
+        <path d="M3 52C6 22 26 6 50 6s44 16 47 46q-8-9-16 0-8-9-15 0-8-9-16 0-8-9-16 0-7-9-15 0-8-9-16 0Z" fill="#3b82f6" stroke="#1b1430" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M50 6Q33 20 34 52M50 6Q67 20 66 52" fill="none" stroke="#1d4ed8" stroke-width="3"/></svg>`);
+      el.style.width = `${size}px`;
+      run(1900, (t, ms) => place(el, at.x, Math.max(size / 2, at.y - size * 0.25) + Math.sin(clamp((ms - 1000) / 300) * Math.PI) * 10,
+        { s: out(clamp(ms / 180)) + 0.001, o: clamp((1 - t) * 6) }), () => el.remove());
+      return true;
+    },
+
+    // 🔮 sobre la tarjeta de alguien por quien apostaron.
+    crystal(card, text, won) {
+      const r = card?.getBoundingClientRect();
+      if (!r?.width) return;
+      const el = put(`g-crystal${won ? ' g-crystal--won' : ''}`);
+      el.textContent = text;
+      const x = r.left + r.width / 2, y = Math.min(window.innerHeight - 14, r.bottom + 2);
+      run(5000, (t, ms) => place(el, x, y, { s: 0.4 + 0.6 * out(clamp(ms / 250)) + (won ? hump((ms - 250) / 400) * 0.35 : 0), o: clamp((1 - t) * 10) }), () => el.remove());
+    },
+
     // La mancha chica que queda un rato sobre la tarjeta de quien lo recibió.
     stain(card, emoji) {
       const tint = SPLATS[emoji], r = card?.getBoundingClientRect();
