@@ -187,7 +187,7 @@ MATCH_STAT_FIELDS = (
     "pasos_count", "dudos_count", "dudos_won", "calzos_count", "calzos_hit",
     "gavilanes_won", "gavilanes_lost", "ghost_revivals", "calzo_gains",
     "dice_lost", "dice_taken", "hardest_dudo",
-    "highlights", "lies_survived", "bid_time_sum", "bid_time_count", "personal_bests",
+    "highlights", "lies_survived", "luck_sum", "luck_count", "bid_time_sum", "bid_time_count", "personal_bests",
 )
 
 
@@ -237,6 +237,8 @@ class Game:
     # Momentos y títulos de fin de partida (ver game/highlights.py)
     highlights: dict = field(default_factory=dict)        # tipo → mejor momento de ese tipo
     lies_survived: dict = field(default_factory=dict)     # pid → apuestas falsas que nadie dudó
+    luck_sum: dict = field(default_factory=dict)         # pid → suma de percentiles de sus manos
+    luck_count: dict = field(default_factory=dict)       # pid → manos evaluadas
     bid_time_sum: dict = field(default_factory=dict)      # pid → segundos usados apostando
     bid_time_count: dict = field(default_factory=dict)    # pid → apuestas cronometradas
     personal_bests: dict = field(default_factory=dict)    # pid → {tipo: mejor momento propio}

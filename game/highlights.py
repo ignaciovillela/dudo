@@ -11,6 +11,9 @@ propios dados y el resto de la mesa es azar.
 from __future__ import annotations
 
 import math
+from collections import Counter
+from functools import lru_cache
+from itertools import product
 from typing import TYPE_CHECKING
 
 from game import obligado
@@ -20,7 +23,12 @@ from game.config import face_name
 if TYPE_CHECKING:
     from game.models import Bid, Game
 
-MAX_TITLES = 6
+MAX_TITLES = 7
+
+# Suerte: con menos manos el promedio dice poco, y bajo este valor no hubo suerte que premiar
+# (un reparto normal promedia 0,5).
+MIN_LUCK_HANDS = 4
+MIN_LUCK = 0.55
 
 # Dudar algo casi imposible no es heroico: pide al menos esta probabilidad de ser cierta.
 MIN_HEROIC_PROB = 0.25
@@ -40,6 +48,41 @@ def _exactly(k: int, n: int, p: float) -> float:
     if k < 0 or k > n:
         return 0.0
     return math.comb(n, k) * p ** k * (1 - p) ** (n - k)
+
+
+def _hand_strength(dice) -> int:
+    """Cuántos dados apuntan a una misma pinta, contando los ases como comodín."""
+    counts = Counter(dice)
+    return max(counts[face] + counts[1] for face in range(2, 7))
+
+
+@lru_cache(maxsize=None)
+def _strength_percentiles(n: int) -> dict[int, float]:
+    """fuerza → proporción de las manos de n dados que supera (los empates valen la mitad)."""
+    hands = Counter(_hand_strength(hand) for hand in product(range(1, 7), repeat=n))
+    below, result = 0, {}
+    for strength in sorted(hands):
+        result[strength] = (below + hands[strength] / 2) / 6 ** n
+        below += hands[strength]
+    return result
+
+
+def hand_luck(dice) -> float:
+    """Qué tan buena fue una mano entre las posibles con esa cantidad de dados (0 a 1).
+
+    Mide solo lo que salió al revolver: no depende de cómo se jugó.
+    """
+    return _strength_percentiles(len(dice))[_hand_strength(dice)]
+
+
+def _luck(game: "Game", pid: str) -> float:
+    hands = game.luck_count.get(pid, 0)
+    return game.luck_sum.get(pid, 0) / hands if hands >= MIN_LUCK_HANDS else 0
+
+
+def _luck_text(game: "Game", pid: str, possessive: str) -> str:
+    return (f"{possessive} manos superaron en promedio al {_percent(_luck(game, pid))} "
+            f"de las posibles ({game.luck_count[pid]} rondas)")
 
 
 def _need_and_unknown(game: "Game", viewer_id: str, bid: "Bid") -> tuple[int, int]:
@@ -104,6 +147,13 @@ def record_challenge(game: "Game", result) -> None:
     """Registra los momentos de la ronda que termina con `result`."""
     challenged = getattr(result, "bid", None)
 
+    # En el obligado los ases no son comodín: esa mano no se compara.
+    if game.obligado is None:
+        for pid, player in game.players.items():
+            if player.connected and player.dice:
+                _add(game.luck_sum, pid, hand_luck(player.dice))
+                _add(game.luck_count, pid)
+
     for bid in game.bid_history:
         if bid.player_id not in game.players:
             continue
@@ -165,7 +215,7 @@ def build_highlights(game: "Game") -> list[dict]:
 
 
 # Récords que se guardan entre partidas (ver manager._persist_records).
-RECORD_KINDS = ("bluff", "dudo", "calzo", "ghost", "streak", "taken", "fastest")
+RECORD_KINDS = ("bluff", "dudo", "calzo", "ghost", "streak", "taken", "fastest", "luck")
 
 
 def build_records(game: "Game", winner_id: str | None, rivals: int) -> dict[str, dict]:
@@ -182,6 +232,8 @@ def build_records(game: "Game", winner_id: str | None, rivals: int) -> dict[str,
         if taken:
             own["taken"] = {"score": taken,
                             "detail": f"{taken} dado{'s' if taken != 1 else ''} en una partida"}
+        if _luck(game, pid) >= MIN_LUCK:
+            own["luck"] = {"score": _luck(game, pid), "detail": _luck_text(game, pid, "Tus")}
         if pid == winner_id and rivals > 0:
             rounds = game.round_number
             own["fastest"] = {
@@ -221,6 +273,8 @@ def build_titles(game: "Game") -> list[dict]:
 
     # (emoji, título, puntajes, mínimo, detalle)
     categories = (
+        ("🍀", "La mejor suerte", {pid: _luck(game, pid) for pid in game.players}, MIN_LUCK,
+         lambda pid, n: _luck_text(game, pid, "Sus")),
         ("🤥", "Mentiroso profesional", game.lies_survived, 2,
          lambda pid, n: f"{n} apuestas falsas que nadie dudó"),
         ("🕵️", "Detector de mentiras", game.dudos_won, 2,

@@ -1,7 +1,9 @@
+from itertools import product
+
 import pytest
 
 from game.actions import CalzoAction, DudoAction
-from game.highlights import build_highlights, build_titles, prob_at_least, prob_exact, record_challenge
+from game.highlights import build_highlights, build_titles, hand_luck, prob_at_least, prob_exact, record_challenge
 from game.models import ObligadoState
 from game.rules import RuleEngine
 from tests.helpers import bid, make_game
@@ -117,3 +119,22 @@ def test_probabilities_in_obligado_follow_what_each_mode_shows():
     assert prob_at_least(game, "a", bid(1, 3)) == 1
     game.obligado = ObligadoState(player_id="a", mode="indio")
     assert prob_at_least(game, "a", bid(2, 3)) == pytest.approx(1 / 6)  # ve [3, 1]; el as no es comodín
+
+
+def test_hand_luck_is_fair_for_any_number_of_dice():
+    for n in range(1, 7):
+        hands = list(product(range(1, 7), repeat=n))
+        assert sum(map(hand_luck, hands)) / len(hands) == pytest.approx(0.5)
+    assert hand_luck([1, 1, 1, 1, 1]) > 0.98 > 0.5 > hand_luck([2, 3, 4, 5, 6])
+
+
+def test_luck_title_needs_several_good_hands():
+    game = make_game({"a": [5, 5, 5, 1, 1], "b": [2, 3, 4, 5, 6]})
+    game.current_bid = bid(3, 5, "a")
+    for _ in range(3):
+        challenge(game, DudoAction, "b")
+    assert "La mejor suerte" not in [t["title"] for t in build_titles(game)]
+    challenge(game, DudoAction, "b")
+    luckiest = next(t for t in build_titles(game) if t["title"] == "La mejor suerte")
+    assert luckiest["player_id"] == "a"
+    assert "4 rondas" in luckiest["detail"]
