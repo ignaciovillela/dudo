@@ -16,6 +16,11 @@ Como aun no hay tags de version en git, se usan versiones internas por fecha par
 ### Changed
 - Con la mesa 3D activa, tus dados, los dados de las cartas rivales y los dados perdidos ya no se dibujan en 2D: los perdidos (tuyos y de los rivales) quedan en 3D, apagados, al costado de cada cacho y de tu fila. Las cartas rivales se ven más livianas y se corren hacia el borde, los cachos se acomodan para que ninguna carta los tape, y en escritorio el resumen del reveal es un recuadro compacto. Sin WebGL, o si Three.js no carga, todo se ve como antes.
 
+## [0.20.0] - 2027-01-01
+
+### Agregado
+- Logro «Con estrella», título de fin de partida «La mejor suerte» y récord personal «Partida con más suerte». Mide qué tan buenas fueron las manos que salieron frente a todas las posibles, sin contar cómo se jugaron.
+
 ## [0.19.0] - 2027-01-01
 
 ### Added

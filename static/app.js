@@ -834,6 +834,7 @@ const ACHIEVEMENTS_CATALOG = [
   { id: 'last_die_win',    emoji: '💀', name: 'Al filo',            desc: 'Ganar una partida con un solo dado.' },
   { id: 'three_dudos',     emoji: '⚡', name: 'Certero',            desc: 'Acertar 3 dudos en una misma partida.' },
   { id: 'calzo_one_die',   emoji: '🧊', name: 'Imperturbable',      desc: 'Calzo exitoso teniendo solo 1 dado.' },
+  { id: 'lucky',           emoji: '🍀', name: 'Con estrella',       desc: 'Terminar una partida con la mejor suerte de la mesa.' },
   // Logros vs bots
   { id: 'beat_bot_easy',      emoji: '🤖', name: 'Debut digital',       desc: 'Ganar una partida contra el bot fácil.' },
   { id: 'beat_bot_medium',    emoji: '🎮', name: 'Jugador de verdad',    desc: 'Ganar una partida contra el bot medio.' },
@@ -1097,6 +1098,7 @@ const RECORDS = {
   taken:   ['⚔️', 'Más dados quitados'],
   fastest: ['⚡', 'Victoria más rápida'],
   ghost:   ['👻', 'Regreso más largo'],
+  luck:    ['🍀', 'Partida con más suerte'],
 };
 
 function recordItem({ kind, detail, date }) {
@@ -3109,6 +3111,7 @@ function onGameOver(msg) {
   const won = isLoserMode ? !isLoser : isWinner;
   // Mirar no es jugar: un espectador no suma partidas, logros ni XP.
   const xpResult = S.isSpectator ? null : recordFinishedGame(msg, won);
+  if (!S.isSpectator && msg.titles?.some(t => t.emoji === '🍀' && t.player_id === S.playerId)) unlockAchievement('lucky');
   // Preparar el overlay ya, pero mostrarlo al terminar el countdown de reveal (7 s)
   const overlay = document.getElementById('game-over-overlay');
   if (isLoserMode) {
